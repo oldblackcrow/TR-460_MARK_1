@@ -1,0 +1,9 @@
+*.bin
+*.uf2
+*.map
+*.elf
+secrets.py
+settings.toml
+.env
+*.log
+.DS_Store
