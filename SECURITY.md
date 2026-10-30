@@ -1,25 +1,26 @@
 # Security and privacy
 
-This is a curated **experimental firmware source** repository, not a hardened network service. Do not use its features on untrusted networks or expose the device to the public Internet.
+**Experimental source only. Pairing patch is proposed and not compiled or hardware-tested.**
 
-## Verified repository scope (October 30, 2026)
+This is a curated repository with fresh history. The legacy Pynt files, proprietary media/fonts, recordings, logs and old development history are not imported. The public MaTouch source has no hard-coded private Home Assistant address or webhook ID. A pattern scan did not identify an obvious credential; it was not a full security audit.
 
-The initial curated commit contains only the two selected firmware sources, neutral bitmap placeholder, GPL license and documentation. The legacy Pynt files, bundled media/fonts, mission or scan archives and earlier development history were not imported. The public candidate's MaTouch firmware has empty Home Assistant server and webhook defaults; no actual LAN address, token or password was found by the documented static pattern checks. **This is not a guarantee that all secrets or vulnerabilities have been detected.**
+## LAN File Transfer pairing — proposed mitigation
 
-Actual Wi-Fi passwords, receiver addresses and webhook IDs are configured on the device and may be saved in NVS/Preferences. Do not upload device flash backups or settings exports.
+The earlier Rev087 FILE TRANSFER page revealed the authorization token to any LAN browser that loaded it. **This branch changes that behavior:**
 
-## Known security limitation: File Transfer
+1. Only the tricorder's physical **FILE TRANSFER** screen displays a freshly randomized 16-hex-character access code after **START SERVER**.
+2. Browsers opening `http://tricorder.local/` (or the displayed device IP) receive only a login form. They must enter the code displayed on the tricorder to open the file manager.
+3. After a successful POST to `/login`, the browser receives a short-lived `HttpOnly; SameSite=Strict` session cookie. The media page and all upload, delete, Home Assistant settings and receiver-test operations require this cookie.
+4. The code is no longer embedded in page HTML, JavaScript or URL query strings. Five failed attempts temporarily block login for 30 seconds.
+5. Stopping the server or leaving the screen revokes the current code; a new START SERVER generates a new one. The existing five-minute idle shutdown remains.
 
-**Action required before treating network access as secure.** The MaTouch Rev087 FILE TRANSFER server is an operator-activated HTTP service on port 80. Its `GET /` route serves the file-transfer page without authenticating the requesting client. That page embeds the temporary session token subsequently checked by the upload, delete and Home Assistant settings routes. Therefore **the token does not prevent another device on the same network from accessing these operations while the service is active**. The traffic, including submitted webhook IDs, is also unencrypted HTTP.
+**This still uses unencrypted HTTP.** A network observer able to capture HTTP requests or cookies may impersonate a paired browser or read submitted Home Assistant webhook settings. The interface is **not secure against active attackers on an untrusted LAN**; keep it on an isolated/trusted home network. Never forward port 80 to the Internet. Physical code entry prevents trivial unauthenticated LAN access; it does **not** provide TLS.
 
-Other mitigating safeguards in the current source include local operator activation, a temporary session, file-type/name restrictions and file-size limits. None makes the service safe on a shared or untrusted Wi-Fi network. Use only a trusted, isolated LAN, stop FILE TRANSFER when finished and never port-forward or publicly expose it. A genuine authentication/access-control design is needed before calling this service secure.
+## Private configuration and safe distribution
 
-Home Assistant uplink also uses HTTP to a private LAN server. Its secret webhook ID must not be committed or pasted into public issue reports. Do not assume that private address space provides encryption.
+- Save Wi-Fi passwords and Home Assistant receiver/webhook settings on the device, not in the repository. Do not commit real passwords, API tokens, `secrets.py`, `settings.toml`, `.env`, flash backups, GPS tracks, private mission records or media.
+- Uplink to a private Home Assistant server is also HTTP; private IP addressing does not encrypt the transmitted data.
+- Never treat radiation or other science readings as certified safety measurements.
+- See [AUDIT_REPORT.md](AUDIT_REPORT.md), [RELEASE_STATUS.md](RELEASE_STATUS.md) and [PAIRING_TEST_PLAN.md](PAIRING_TEST_PLAN.md) before merging or publishing.
 
-## Reporting / distribution
-
-- Never commit passwords, private webhook URLs, `secrets.py`, `settings.toml`, `.env`, firmware flash dumps, private GPS locations or recorded missions.
-- Keep real device recordings, captures and media outside the release repository.
-- Review any newly added code, files and commits before publishing.
-- The release is not validated for radiation protection, medical decisions or other safety-critical uses.
-- For known restrictions and remaining release gates, see [AUDIT_REPORT.md](AUDIT_REPORT.md) and [RELEASE_STATUS.md](RELEASE_STATUS.md).
+**Do not make this repository public or merge the security branch until the firmware is compiled and tested on the intended boards.**
