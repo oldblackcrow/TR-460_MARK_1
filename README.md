@@ -16,7 +16,7 @@ ESP32-S3 MaTouch touchscreen, Adafruit CLUE, Geiger input, thermal/distance read
 
 ## Status
 
-Experimental. Current Arduino ESP32 core settings, exact dependency versions, and full on-device validation are not published or verified. See `RELEASE_STATUS.md` before distribution. Do not use this instrument for medical, radiation safety or other safety-critical decisions.
+**Private release candidate — not cleared for public release or described as stable.** Current Arduino ESP32 core settings, exact dependency versions, and full on-device validation have not been established. The MaTouch File Transfer server has a documented trusted-LAN-only authorization limitation: its landing page exposes the session token to other LAN clients while the service is enabled. See the [audit report](AUDIT_REPORT.md), [security guidance](SECURITY.md) and [release checklist](RELEASE_STATUS.md). Do not use the instrument for medical, radiation protection or other safety-critical decisions.
 
 ## License
 
