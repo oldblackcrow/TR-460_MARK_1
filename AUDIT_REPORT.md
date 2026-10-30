@@ -33,7 +33,7 @@ This is a source-level release-preparation review, not a penetration test, copyr
 ## Build and dependency findings
 
 - **Compilation unverified.** Arduino ESP32 core and ESP32-S3 OPI PSRAM settings used for the working MaTouch unit were not recorded, and CLUE nRF52 core/library versions have not been pinned.
-- The MaTouch includes Adafruit GFX/ST7789, U8g2, and ESP32 core interfaces; CLUE includes Adafruit sensor libraries, Bluefruit/Arcada, Circuit Buffer, PDM, and a VL53L4CX driver. The third-party dependencies are **not bundled** and must be obtained separately with their licenses.
+- The MaTouch includes Adafruit GFX/ST7789, U8g2, and ESP32 core interfaces; CLUE includes Adafruit sensor libraries, Bluefruit/Arcada, CircularBuffer, PDM, and a VL53L4CX driver. The third-party dependencies are **not bundled** and must be obtained separately with their licenses.
 - The CLUE sketch embeds a VL53L4CX calibration blob guarded by a compile-time structure-size assertion. Version changes could invalidate it. Do not bypass the assertion.
 - The selected MaTouch Rev087 / CLUE Rev067 pairing is not fully regression-tested; optional `ASD1` diagnostics from experimental CLUE revisions are unavailable on Rev067.
 - Rev087 uses the retained PWM audio path; sound quality remains imperfect. Electrical/power issues involving the CLUE/MAX17048/PowerBoost remain unresolved.
@@ -42,7 +42,8 @@ This is a source-level release-preparation review, not a penetration test, copyr
 
 - The included LICENSE is GNU GPL version 3.0. The neutral bitmap placeholder is explicitly labeled `SPDX-License-Identifier: GPL-3.0-only`.
 - No proprietary Swiss/other Pynt bitmap fonts, historical images, Starfleet delta art, WAV samples or compiled `.mpy` dependencies are included.
-- **Still unverified:** provenance/licensing of every portion of the historical firmware source and compatibility/attribution of all externally installed dependencies. Absence of an explicit copyright notice is not proof of sole authorship or redistribution rights.
+- **Sample upstream license checks:** [rlogiacco/CircularBuffer](https://github.com/rlogiacco/CircularBuffer/blob/master/LICENSE) publishes LGPL v3; [STM32duino/VL53L4CX](https://github.com/stm32duino/VL53L4CX/blob/main/LICENSE.md) publishes BSD 3-Clause. These licenses are generally compatible with GPL v3 distribution when their conditions are respected. The versions actually installed on the device have not been identified.
+- **Still unverified:** provenance/licensing of every portion of the historical firmware source and compatibility/attribution of **all** externally installed dependencies. Absence of an explicit copyright notice is not proof of sole authorship or redistribution rights.
 - Star Trek names and marks must not be presented as an officially affiliated product.
 
 ## Documentation corrections made in this review
