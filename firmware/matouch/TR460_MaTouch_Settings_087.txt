@@ -9754,6 +9754,8 @@ bool startMediaTransfer(){
  mediaTransferToken=String(code);
  mediaLoginFailures=0;mediaLoginBlockedUntil=0;
  if(!mediaServerRoutesInstalled){
+  const char *authHeaders[]={"Cookie"};
+  mediaServer.collectHeaders(authHeaders,1);
   mediaServer.on("/",HTTP_GET,mediaPageRequest);
   mediaServer.on("/login",HTTP_POST,mediaLoginRequest);
   mediaServer.on("/ha-settings",HTTP_POST,haSettingsSave);
@@ -9763,8 +9765,6 @@ bool startMediaTransfer(){
   mediaServer.onNotFound([](){mediaServer.send(404,"text/plain","NOT FOUND");});
   mediaServerRoutesInstalled=true;
  }
- const char *authHeaders[]={"Cookie"};
- mediaServer.collectHeaders(authHeaders,1);
  mediaServer.begin();
  mediaServerRunning=true;mediaServerLastRequestMs=millis();
  mediaMdnsOn=MDNS.begin("tricorder");
