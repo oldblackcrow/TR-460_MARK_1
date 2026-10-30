@@ -1,3 +1,5 @@
+// PUBLIC RELEASE CANDIDATE SECURITY PATCH: on-device File Transfer pairing (UNTESTED).
+// Science/scan behavior derives from Rev087; LAN access flow differs.
 // TR-460 MaTouch Settings Revision 087 — Live Home power cell
 // SCANS THERM opens the live camera; DATA > links to Thermal/Distance science details.
 // Global 10/15/30s timed captures, compact settings, C/F display,
