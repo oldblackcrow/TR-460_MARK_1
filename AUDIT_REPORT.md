@@ -19,16 +19,21 @@ This is a source-level release-preparation review, not a penetration test, copyr
 - Both original Home Assistant LAN address defaults in MaTouch Rev087 were replaced with empty strings by the exporter. No actual webhook ID was included. Users configure these on the device.
 - Firmware supports recording and storage on the actual device, which are **not** part of this repository. Do not upload device backups, captured media, logs or real geolocation data.
 
-## Security finding S-01 — File Transfer session authorization
+## Security finding S-01 — File Transfer authorization
 
-**Severity: High if the device shares a network with untrusted clients.**
+**Status: candidate fix written on `security/file-transfer-pairing`; NOT COMPILED OR TESTED.**
 
-- `mediaPageRequest()` serves `GET /` without validating the client; the returned page contains `mediaTransferToken`.
-- `mediaAuthorized()` compares this token for `POST /upload`, `/delete`, `/ha-settings` and `/ha-test`. Because an unauthenticated LAN client can retrieve the token via the landing page, it is **not an effective access control against other LAN clients**.
-- The interface runs over unencrypted HTTP port 80, so submitted Home Assistant webhook settings are not protected in transit.
-- Mitigations include manual File Transfer activation, a short-lived session, file-path/extension restrictions and upload-size controls, but they do not address the authorization flaw.
+Original Rev087 served an unauthenticated landing page exposing `mediaTransferToken` and accepting the same credential through URL parameters for uploads, deletion and Home Assistant settings.
 
-**Recommendation:** Treat the File Transfer server as a trusted-LAN-only maintenance interface. Do not port-forward. Before claiming secure access, redesign authentication and verify it on-device; this changes operational behavior and therefore requires separate approval/testing. See [SECURITY.md](SECURITY.md).
+This proposed patched variant:
+- Generates a randomized 64-bit access code when the operator starts File Transfer and shows it **only on the physical MaTouch screen**.
+- Serves a code-entry form to unauthenticated browsers. The media page and every change operation require a successful pairing session.
+- Uses a `HttpOnly; SameSite=Strict` session cookie instead of embedding the token in HTML, JS or URLs. Limits repeated bad login attempts. Shutting down the server revokes the old code.
+- Keeps the existing operator-activated server, five-minute idle shutdown, validated filenames and upload limits.
+
+**Residual risk remains:** The server runs **plaintext HTTP on port 80**, so a LAN adversary able to intercept traffic may observe the cookie or supplied webhook ID. This is not a substitute for TLS or safe operation on untrusted LANs. See [SECURITY.md](SECURITY.md).
+
+The exact ESP32 WebServer `collectHeaders`, `header` and `sendHeader` method names are present in the upstream ESP32 Arduino WebServer header, but **the firmware has not been built with this project's pinned core and has not been hardware-tested**. Pairing, denial cases and the rest of the instrument need on-device validation using [PAIRING_TEST_PLAN.md](PAIRING_TEST_PLAN.md) before merge.
 
 ## Build and dependency findings
 
@@ -54,7 +59,7 @@ This is a source-level release-preparation review, not a penetration test, copyr
 
 ## Remaining release gates
 
-1. Decide whether to patch and bench-test S-01 or explicitly accept/document trusted-LAN-only experimental limitations. Do **not** call the server securely authenticated as it stands.
+1. **Compile and bench-test the proposed S-01 pairing change**, following [PAIRING_TEST_PLAN.md](PAIRING_TEST_PLAN.md); maintain trusted-LAN-only operation because HTTP remains unencrypted.
 2. Compile both sketches using proven board-core/PSRAM configurations, record all exact versions, and verify hardware behavior without erasing FFat or modifying a functioning unit unintentionally.
 3. Confirm code provenance, dependency licensing and any required notices/attribution.
 4. Run an independent secrets/dependency scan and final review of the new repository **after all changes**.
