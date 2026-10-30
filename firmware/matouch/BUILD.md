@@ -30,6 +30,17 @@ The Arduino source defines TFT CS=15, DC=21, RST=1, SCK=14, MOSI=13 and backligh
 4. Keep the existing flash filesystem/FFat partition and **do not choose an erase-all-flash setting** unless you intend to remove recorded scans, missions and media.
 5. Load user media over ARCHIVE → FILE TRANSFER on a manually connected trusted Wi-Fi network; the receiver/uplink requires separately configured Home Assistant support.
 
+## File Transfer access in the security-patched public candidate
+
+**This is a proposed Rev087 pairing variant, not a hardware-validated release.** It keeps the existing UART, scanner and FFat logic; only the LAN File Transfer access workflow was changed.
+
+1. On the MaTouch open FILE TRANSFER, then tap START SERVER. A 16-character hexadecimal access code appears on the tricorder screen.
+2. From a browser on the **trusted home LAN**, open the displayed IP address or `http://tricorder.local/`. Enter the code when prompted. Only then can the browser access the file manager, uploads/deletion and Home Assistant receiver settings.
+3. The pairing session ends when the operator stops the server, navigates away, loses Wi-Fi, or the server reaches its five-minute idle timeout. Starting again generates a new code.
+4. This service still uses **plain HTTP**, not HTTPS. Do not expose it on guest or untrusted networks, and never port-forward it.
+
+Before using this change on a real unit, compile and run the [pairing and regression tests](../../PAIRING_TEST_PLAN.md) and preserve a rollback firmware/FFat backup.
+
 ## Firmware compatibility and caveats
 
 - **CLUE Rev067:** the most recently reported rollback baseline after freezes. It sends the core science/RTC packets at 230400 baud.
