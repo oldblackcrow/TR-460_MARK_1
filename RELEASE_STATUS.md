@@ -1,9 +1,24 @@
 # Public release candidate status
 
-- Curated from private `oldblackcrow/TR-460`, branch `matouch-geiger-014`.
-- Selected MaTouch Rev087 and CLUE Rev067. This pair is **not fully regression-tested**.
-- Excludes the entire legacy Pynt tree, bundled fonts/media, scan/mission logs, old Git history, and other development snapshots by explicit allowlist.
-- Sanitizes the default private Home Assistant LAN server address in MaTouch source, without altering upload logic. Set the address using the normal device configuration.
-- Excludes third-party dependencies; install their officially distributed versions following the build instructions.
-- **Before marking stable:** compile with known-good ESP32 OPI PSRAM configuration; verify on actual hardware; check dependencies and licensing; scan the package for secrets; update docs with tested versions.
-- The export tool creates a *new* local Git repository with a fresh initial commit. Publishing to a new, empty GitHub repository is a separate action. **Never change the original development repository to public.**
+**STATUS (2026-10-30): PRIVATE. Do not change visibility yet.**
+
+The clean source package was exported from the private `oldblackcrow/TR-460` development branch `matouch-geiger-014` without its old Git history. It contains **MaTouch Rev087** and **CLUE Rev067** (not fully regression-tested together), the GPL-3.0-only license, neutral bitmap and documentation. Legacy Pynt files, media, fonts, logs and other snapshots were excluded.
+
+## Completed
+
+- [x] Fresh unrelated Git history; the private source repository remains unchanged.
+- [x] Both hard-coded Home Assistant LAN defaults in the exported MaTouch source are empty; no actual webhook ID is bundled.
+- [x] Static source and common-secrets-pattern review of the curated files performed; no obvious embedded credential was found.
+- [x] Corrected CLUE firmware/hardware notes and broken build-document references.
+- [x] Documented known LAN File Transfer access-control limitation and release risks in [AUDIT_REPORT.md](AUDIT_REPORT.md) and [SECURITY.md](SECURITY.md).
+
+## Outstanding
+
+- [ ] Decide on and validate mitigation of the File Transfer LAN authorization limitation (see audit finding S-01). Treat current operation as trusted-LAN-only.
+- [ ] Capture and publish tested Arduino ESP32-S3 core, 8 MB OPI PSRAM, nRF52/CLUE core, library versions and board-menu settings.
+- [ ] Compile both sketches and test MaTouch Rev087 + CLUE Rev067 on actual hardware. Preserve FFat archives and avoid untested firmware upgrades on the working instrument.
+- [ ] Verify third-party code provenance, licenses, notices and attributions.
+- [ ] Repeat final independent security/secret checks after changes.
+- [ ] Owner explicitly approves public visibility for **this new repo only**.
+
+**Do not make the original private `oldblackcrow/TR-460` public.**
