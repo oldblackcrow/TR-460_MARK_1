@@ -20,6 +20,8 @@ The Arduino source defines TFT CS=15, DC=21, RST=1, SCK=14, MOSI=13 and backligh
 4. **U8g2_for_Adafruit_GFX** and required U8g2 components.
 5. Other includes (`SPI`, `Wire`, `WiFi`, `HTTPClient`, `Preferences`, `FFat`, `WebServer`, `ESPmDNS`, FreeRTOS, etc.) normally come with the installed Arduino ESP32 board package.
 
+**CLUE companion:** The included [CLUE Rev067](../clue/TR460_CLUE_ASP_067.ino) is built separately for the Adafruit CLUE with the relevant Adafruit nRF52 core and libraries described in its [guide](../clue/README.md). It is not part of the MaTouch ESP32 sketch.
+
 ## Flashing and compiling
 
 1. Copy the selected numbered `TR460_MaTouch_Settings_0NN.txt` snapshot into an Arduino sketch folder as `MaTouch_ASP.ino` (the `.txt` files contain Arduino C++ source).
@@ -36,6 +38,6 @@ The Arduino source defines TFT CS=15, DC=21, RST=1, SCK=14, MOSI=13 and backligh
 - **MaTouch Rev085** experimental PDM audio was observed crashing on touch. Do not recommend Rev085 for use. Rev087 uses the earlier PWM engine.
 - The live MAX17048 battery reading and Home Assistant uploads need actual attached hardware and private setup; these features cannot be fully assessed in a TFT simulator.
 
-## Publishing notes
+## Publishing and security notes
 
-Read [PUBLIC_RELEASE_CHECKLIST.md](../../PUBLIC_RELEASE_CHECKLIST.md), [THIRD_PARTY_ASSETS.md](../../THIRD_PARTY_ASSETS.md) and [SECURITY.md](../../SECURITY.md) before publishing binaries or assets. This instrument is not approved for radiation safety or other safety-critical work.
+Read [RELEASE_STATUS.md](../../RELEASE_STATUS.md), [AUDIT_REPORT.md](../../AUDIT_REPORT.md) and [SECURITY.md](../../SECURITY.md) before publishing or connecting the device to a network. The LAN File Transfer page is currently accessible to other devices on the same LAN while enabled, despite its embedded session token; use only trusted, isolated networks. This instrument is not approved for radiation safety or other safety-critical work.
