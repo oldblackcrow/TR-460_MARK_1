@@ -9500,17 +9500,13 @@ String mediaHomeHTML(){
  // User-supplied webhook stays on the MaTouch (NVS). Never echo the secret.
  page+="<fieldset><legend>SUBSPACE UPLINK SETTINGS</legend><p>Receiver: ";
  page+=haConfigured()?"CONFIGURED":"NOT CONFIGURED";
- page+="</p><form method='POST' action='/ha-settings?token=";
- page+=mediaTransferToken;
- page+="'><p>HA server <input name='server' maxlength='96' required value='";
+ page+="</p><form method='POST' action='/ha-settings'><p>HA server <input name='server' maxlength='96' required value='";
  page+=mediaEscapeHTML(haServerBaseCached);
  page+="'></p><p>Private webhook ID <input name='webhook' type='password' ";
  page+="autocomplete='new-password' maxlength='128' ";
  page+="placeholder='Leave blank to keep saved ID'></p>";
  page+="<button type='submit'>SAVE UPLINK SETTINGS</button></form>";
- page+="<form method='POST' action='/ha-test?token=";
- page+=mediaTransferToken;
- page+="'><button type='submit'>TEST RECEIVER</button></form></fieldset>";
+ page+="<form method='POST' action='/ha-test'><button type='submit'>TEST RECEIVER</button></form></fieldset>";
  const char *const folderKinds[]={"sounds","images","astro","reference","diagnostics","materials","radioactive"};
  for(unsigned k=0;k<sizeof(folderKinds)/sizeof(folderKinds[0]);++k){
   const char *kind=folderKinds[k],*folder=mediaFolderForKind(kind);
@@ -9526,9 +9522,8 @@ String mediaHomeHTML(){
      if(valid){
       page+="<li>";page+=mediaEscapeHTML(name);
       page+=" (";page+=String((unsigned long)item.size());page+=" bytes) ";
-      page+="<form style='display:inline' method='POST' action='/delete?token=";
-      page+=mediaTransferToken;
-      page+="&kind=";page+=kind;page+="'>";
+      page+="<form style='display:inline' method='POST' action='/delete?kind=";
+       page+=kind;page+="'>";
       page+="<input type='hidden' name='name' value='";
       page+=mediaEscapeHTML(name);page+="'><button class='danger' type='submit' ";
       page+="onclick='return confirm(\"Delete this file from the Tricorder?\")'>DELETE</button></form></li>";
@@ -9543,9 +9538,7 @@ String mediaHomeHTML(){
   page+="</ul></fieldset>";
  }
  page+=R"WEB(<script>
-const token=")WEB";
- page+=mediaTransferToken;
- page+=R"WEB(";
+// Browser sends the session cookie automatically on same-origin requests.
 // Each file gets its own POST so the ESP32 needs only one temporary file.
 const input=document.getElementById('file');
 const destination=document.getElementById('kind');
@@ -9574,7 +9567,7 @@ document.getElementById('up').onsubmit=async function(event){
   const body=new FormData();body.append('file',file,file.name);
   const succeeded=await new Promise(function(resolve){
    const xhr=new XMLHttpRequest();
-   xhr.open('POST','/upload?token='+token+'&kind='+encodeURIComponent(kind));
+   xhr.open('POST','/upload?kind='+encodeURIComponent(kind));
    xhr.upload.onprogress=function(e){
     if(e.lengthComputable && e.total>0){
      const percent=Math.round(e.loaded*100/e.total);
