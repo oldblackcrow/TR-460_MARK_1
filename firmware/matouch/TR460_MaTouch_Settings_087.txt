@@ -9390,6 +9390,8 @@ static char mediaIncomingError[96]="";
 static size_t mediaIncomingBytes=0;
 static unsigned long mediaServerLastRequestMs=0;
 static String mediaTransferToken="";
+static uint8_t mediaLoginFailures=0;
+static unsigned long mediaLoginBlockedUntil=0;
 static const size_t MEDIA_MAX_UPLOAD_BYTES=3U*1024U*1024U;
 static const char *MEDIA_TEMP_PATH="/media_upload.tmp";
 
@@ -9433,9 +9435,50 @@ String mediaEscapeHTML(const String &str){
  }
  return result;
 }
+// Device-displayed pairing code: never serve it in an unauthenticated HTTP page.
 bool mediaAuthorized(){
- return mediaServerRunning && mediaServer.hasArg("token") &&
-    mediaServer.arg("token")==mediaTransferToken;
+ if(!mediaServerRunning || !mediaTransferToken.length())return false;
+ String cookies=mediaServer.header("Cookie");
+ int pos=0;
+ while(pos<cookies.length()){
+  int end=cookies.indexOf(';',pos);
+  if(end<0)end=cookies.length();
+  String entry=cookies.substring(pos,end);entry.trim();
+  if(entry==String("tr460_auth=")+mediaTransferToken)return true;
+  pos=end+1;
+ }
+ return false;
+}
+String mediaLoginHTML(){
+ return R"WEB(<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>TR-460 Access</title><style>body{background:#141820;color:#dbede8;font:16px Arial,sans-serif;max-width:450px;margin:32px auto;padding:0 18px}
+ input,button{font-size:18px;padding:10px;margin:8px 0}input{width:100%;box-sizing:border-box}button{background:#276b88;color:white;border:0;border-radius:5px}</style></head><body>
+ <h1>TR-460 FILE TRANSFER</h1><p>Enter the 16-character access code shown on the tricorder FILE TRANSFER screen.</p>
+ <form method="POST" action="/login"><label for="code">Access code</label>
+ <input id="code" name="code" type="password" minlength="16" maxlength="16" pattern="[a-fA-F0-9]{16}" required autocomplete="off" autofocus>
+ <button type="submit">UNLOCK</button></form>
+ <p>Use only on a trusted home network. HTTP is not encrypted.</p></body></html>)WEB";
+}
+void mediaLoginRequest(){
+ if(!mediaServerRunning){mediaServer.send(503,"text/plain","SERVER OFF");return;}
+ if(mediaLoginBlockedUntil && (int32_t)(millis()-mediaLoginBlockedUntil)<0){
+  mediaServer.send(429,"text/plain","TOO MANY ATTEMPTS; TRY AGAIN LATER");return;
+ }
+ if(mediaLoginBlockedUntil){mediaLoginBlockedUntil=0;mediaLoginFailures=0;}
+ String code=mediaServer.arg("code");code.trim();code.toUpperCase();
+ if(mediaTransferToken.length()==16 && code==mediaTransferToken){
+  mediaLoginFailures=0;
+  mediaServerLastRequestMs=millis();
+  mediaServer.sendHeader("Set-Cookie",String("tr460_auth=")+mediaTransferToken+"; Path=/; HttpOnly; SameSite=Strict");
+  mediaServer.sendHeader("Cache-Control","no-store");
+  mediaServer.sendHeader("Location","/");
+  mediaServer.send(303,"text/plain","ACCESS GRANTED");return;
+ }
+ if(++mediaLoginFailures>=5){
+  mediaLoginBlockedUntil=millis()+30000UL;
+  mediaServer.send(429,"text/plain","TOO MANY ATTEMPTS; WAIT 30 SECONDS");return;
+ }
+ mediaServer.send(403,"text/plain","INVALID CODE; RETURN TO FILE TRANSFER PAGE");
 }
 String mediaHomeHTML(){
  String page;page.reserve(11000);
@@ -9629,6 +9672,8 @@ void haSettingsTest(){
 
 void mediaPageRequest(){
  if(!mediaServerRunning){mediaServer.send(503,"text/plain","SERVER OFF");return;}
+ mediaServer.sendHeader("Cache-Control","no-store");
+ if(!mediaAuthorized()){mediaServer.send(200,"text/html",mediaLoginHTML());return;}
  mediaServerLastRequestMs=millis();
  mediaServer.send(200,"text/html",mediaHomeHTML());
 }
@@ -9710,9 +9755,14 @@ bool startMediaTransfer(){
  if(!fatFsMounted||WiFi.status()!=WL_CONNECTED||missionActive||missionBusyScanning())return false;
  if(!mediaEnsureFolder("/sounds"))return false;
  FFat.remove(MEDIA_TEMP_PATH); // safely discard any prior interrupted upload
- mediaTransferToken=String((uint32_t)esp_random(),HEX)+String((uint32_t)esp_random(),HEX);
+ char code[17];
+ mediaTransferToken="";
+ snprintf(code,sizeof(code),"%08lX%08lX",(unsigned long)esp_random(),(unsigned long)esp_random());
+ mediaTransferToken=String(code);
+ mediaLoginFailures=0;mediaLoginBlockedUntil=0;
  if(!mediaServerRoutesInstalled){
   mediaServer.on("/",HTTP_GET,mediaPageRequest);
+  mediaServer.on("/login",HTTP_POST,mediaLoginRequest);
   mediaServer.on("/ha-settings",HTTP_POST,haSettingsSave);
   mediaServer.on("/ha-test",HTTP_POST,haSettingsTest);
   mediaServer.on("/upload",HTTP_POST,mediaUploadResponse,mediaUploadCallback);
@@ -9720,6 +9770,8 @@ bool startMediaTransfer(){
   mediaServer.onNotFound([](){mediaServer.send(404,"text/plain","NOT FOUND");});
   mediaServerRoutesInstalled=true;
  }
+ const char *authHeaders[]={"Cookie"};
+ mediaServer.collectHeaders(authHeaders,1);
  mediaServer.begin();
  mediaServerRunning=true;mediaServerLastRequestMs=millis();
  mediaMdnsOn=MDNS.begin("tricorder");
@@ -9736,6 +9788,7 @@ void stopMediaTransfer(){
   mediaServerRunning=false;
  }
  mediaTransferToken="";
+ mediaLoginFailures=0;mediaLoginBlockedUntil=0;
 }
 void showMediaTransfer(){
  currentScreen=SCREEN_MEDIA_TRANSFER;
@@ -9753,8 +9806,11 @@ void showMediaTransfer(){
  u8g2.drawUTF8(13,117,mediaServerRunning?"SERVER: ACTIVE":"SERVER: OFF");
  drawButton(10,135,143,40,"START SERVER",GREEN,BLACK);
  drawButton(167,135,143,40,"STOP SERVER",SALMON,BLACK);
- u8g2.setForegroundColor(GRAY);
- u8g2.drawUTF8(13,188,"TRUSTED HOME NETWORK ONLY");
+ u8g2.setForegroundColor(mediaServerRunning?CYAN:GRAY);
+ if(mediaServerRunning){
+  String pairing="CODE: "+mediaTransferToken.substring(0,8)+" "+mediaTransferToken.substring(8);
+  u8g2.drawUTF8(13,188,pairing.c_str());
+ }else u8g2.drawUTF8(13,188,"TRUSTED HOME NETWORK ONLY");
  drawButton(10,205,92,28,"HOME",SALMON,BLACK);
  drawButton(114,205,92,28,"REFRESH",GREEN,BLACK);
  drawButton(218,205,92,28,"BACK",BLUE,WHITE);
