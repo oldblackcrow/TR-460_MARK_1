@@ -1,6 +1,6 @@
 # Public release candidate status
 
-**STATUS (2026-10-30): PRIVATE. Do not change visibility yet.**
+**STATUS (2026-10-30): PRIVATE. Pairing security patch proposed but NOT TESTED. Do not change visibility yet.**
 
 The clean source package was exported from the private `oldblackcrow/TR-460` development branch `matouch-geiger-014` without its old Git history. It contains **MaTouch Rev087** and **CLUE Rev067** (not fully regression-tested together), the GPL-3.0-only license, neutral bitmap and documentation. Legacy Pynt files, media, fonts, logs and other snapshots were excluded.
 
@@ -14,7 +14,7 @@ The clean source package was exported from the private `oldblackcrow/TR-460` dev
 
 ## Outstanding
 
-- [ ] Decide on and validate mitigation of the File Transfer LAN authorization limitation (see audit finding S-01). Treat current operation as trusted-LAN-only.
+- [ ] **Compile and hardware-test the on-device access-code pairing patch** on this branch using [PAIRING_TEST_PLAN.md](PAIRING_TEST_PLAN.md). The original authentication issue is mitigated in source but **not yet validated**. Keep the network trusted: HTTP still lacks encryption.
 - [ ] Capture and publish tested Arduino ESP32-S3 core, 8 MB OPI PSRAM, nRF52/CLUE core, library versions and board-menu settings.
 - [ ] Compile both sketches and test MaTouch Rev087 + CLUE Rev067 on actual hardware. Preserve FFat archives and avoid untested firmware upgrades on the working instrument.
 - [ ] Verify third-party code provenance, licenses, notices and attributions.
