@@ -1,11 +1,30 @@
-// Tricorder ASP Sensor Head - Revision 067
-// Final adaptive thermal filter: stronger stationary smoothing, rapid motion response.
+// Tricorder ASP Sensor Head - Revision 081
+// Read-only RTC STATUS USB command; Rev080 circular diagnostics preserved.
+// Display-only: center and compact ASP diagnostics for the circular bezel.
+// All Rev079 science, telemetry, RTC, mode controls and watchdog preserved.
+// Remove LTR390 driver, I2C activity and UV1 packet only.
+// BASE: original Rev078 (bc04a436). Keep static LAMBDA instruction display,
+// mode-2-only thermal acquisition and Rev078 audio, BLE and UART behavior.
+// Preserve four trailing EXT1 UV fields as offline placeholders.
+// Thermal-frame acquisition/thermal telemetry only in THERMAL QUIET (mode 2).
+// Replace local LAMBDA RGB graph with static instructions; leave its sensors,
+// proximity-driven illumination, and MaTouch telemetry unchanged.
+// Rev077 preserved unchanged.
+// Fix Rev075's exact 48-block recording bursts and periodic missing audio.
+// Drain the ADP1 ring to empty (up to ring capacity) after science packets.
+// Extend buffering for slow MLX90640/I2C passes. Rev075 gain retained.
+// Existing AUD1/PCM1 science, watchdog, thermal and UTC unchanged.
+// EXPERIMENTAL: 8 kHz mono IMA ADPCM recording stream ADP1 to MaTouch.
+// Rev073 RTC UTC, watchdog, thermal and existing UART science retained.
+// Uses UTC in the PCF8523 and announces UTC format to compatible MaTouch firmware.
+// One-time UTC setting uses USB Serial Monitor; Rev072 science/watchdog retained.
+// Read RTC_UTC_SETUP_073.md BEFORE flashing. Existing RTC may store local time.
 // Sensor measurements remain raw. 230400-baud UART pairs with MaTouch 064.
 // THERMAL QUIET mode remains selectable; all data formats unchanged.
 // New third mode: THERMAL QUIET. CLUE display is black (no repeated paint/blit).
 // Thermal acquisition, sensor sampling, BLE, audio, and UART telemetry remain active.
 // Moire/Lambda behavior retained from revision 064.
-// Local pages: MOIRE and LAMBDA only. Thermal/Range telemetry still active.
+// Local pages: MOIRE, LAMBDA, THERMAL QUIET, ASP DIAGNOSTICS.
 // 25 Hz burst PCM waveform preview (24 signed 16-bit samples); AUD1 unchanged.
 
 // Adds MAX17048 power-cell telemetry on the ASP I2C chain. Retains the 50 Hz
@@ -15,6 +34,7 @@
 #include <bluefruit.h>
 
 #include <Arduino.h>
+#include <nrf.h>
 #include <Adafruit_Arcada.h>
 #include <CircularBuffer.hpp>
 #include <Adafruit_GFX.h>
@@ -33,7 +53,6 @@
 #include <Adafruit_MLX90640.h>
 #include <vl53l4cx_class.h>
 #include <Adafruit_AHTX0.h>
-#include <Adafruit_LTR390.h>
 #include <RTClib.h>
 #include <Adafruit_MAX1704X.h>
 // ---------------- PSP UART Telemetry ----------------
@@ -62,7 +81,6 @@ unsigned long lastColorPacketTime = 0;
 unsigned long lastAudioPacketTime = 0;
 unsigned long lastThermalServiceTime = 0;
 uint32_t lastDistancePacketSequence = 0;
-uint32_t lastUvPacketSequence = 0;
 uint32_t lastAudioPacketSequence = 0;
 uint32_t lastThermalPacketSequence = 0;
 
@@ -85,18 +103,6 @@ float powerCellVoltage = NAN;
 float powerCellPercent = NAN;
 unsigned long lastPowerCellSampleTime = 0;
 #define POWER_CELL_SAMPLE_INTERVAL_MS 1000UL
-
-// ---------------- External UV Sensor ----------------
-Adafruit_LTR390 ltr = Adafruit_LTR390();
-bool ltr_connected = false;
-bool uvReadingValid = false;
-uint32_t uvRaw = 0;
-float uvIndex = NAN;
-unsigned long lastUvReportTime = 0;
-unsigned long lastUvSampleTime = 0;
-uint32_t uvSampleSequence = 0;
-#define UV_REPORT_INTERVAL_MS 1000UL
-#define UV_RAW_MAX 1048575UL  // LTR390 UVS output is 20-bit
 
 // ---------------- External Thermal + Distance Sensors ----------------
 #define MLX90640_I2C_ADDR 0x33
@@ -247,7 +253,6 @@ void sendAudioTelemetry();
 void sendDistanceTelemetry();
 void sendThermalTelemetry();
 void sendThermalFrameChunk();
-void sendUVTelemetry();
 void updateAudioTelemetry();
 void updatePowerCellTelemetry(bool forceRead = false);
 void checkAHT(bool forceCheck = false);
@@ -257,10 +262,10 @@ float calibratedMagHeading(float magneticX, float magneticY);
 void checkExternalSensors(bool forceCheck = false);
 void serviceRangeSensor();
 bool updateThermalTelemetry();
-void updateUVSensor();
 void updateColorCache(bool forceRead = false);
 void updateMotionCache(bool forceRead = false);
 void showModeTransition();
+void displayAspDiagnostics();
 void drawCenteredStatusLine(GFXcanvas16 *canvas, const char *text, int y, uint16_t color);
 
 // ---------------- Global Definitions ----------------
@@ -287,6 +292,127 @@ Adafruit_BMP280 bmp;
 Adafruit_SHT31 sht = Adafruit_SHT31();
 Adafruit_AHTX0 aht;
 RTC_PCF8523 rtc;
+
+// ---------------- 073: RTC UTC maintenance via USB ----------------
+// MaTouch-to-CLUE UART is not wired. This USB interface sets the
+// battery-backed RTC to UTC without changing the science UART protocol.
+static char rtcUsbLine[56]={};
+static uint8_t rtcUsbLength=0;
+static bool rtcUsbOverflow=false;
+bool rtcClockValid(){
+  if(!rtc_connected || !rtc.initialized() || rtc.lostPower())return false;
+  DateTime d=rtc.now();
+  return d.isValid() && d.year()>=2024 && d.year()<=2099;
+}
+void printRtcUtc(){
+  if(!rtcClockValid()){
+    Serial.println("RTC OFFLINE / UNSET / LOST POWER");return;
+  }
+  DateTime d=rtc.now();
+  char stamp[36];
+  snprintf(stamp,sizeof(stamp),"%04u-%02u-%02u %02u:%02u:%02u",
+    (unsigned)d.year(),(unsigned)d.month(),(unsigned)d.day(),
+    (unsigned)d.hour(),(unsigned)d.minute(),(unsigned)d.second());
+  Serial.print("RTC CONTENTS (expected UTC): ");Serial.println(stamp);
+}
+// 081: Read-only RTC diagnostics on demand. Unlike RTC SHOW, report
+// live bus detection separately from the startup-cached rtc.begin() result.
+// This command does not adjust the clock or change any telemetry.
+void printRtcStatus() {
+  Serial.println("----- PCF8523 RTC STATUS -----");
+  Wire.beginTransmission(0x68);
+  const uint8_t error = Wire.endTransmission();
+  const bool ack = (error == 0);
+  Serial.print("I2C 0x68 live probe: ");
+  Serial.println(ack ? "ACK" : "NO ACK");
+  if (!ack) {
+    Serial.print("I2C error code: ");
+    Serial.println(error);
+  }
+  Serial.print("Startup rtc.begin(): ");
+  Serial.println(rtc_connected ? "SUCCESS" : "FAILED");
+  if (!ack || !rtc_connected) {
+    Serial.println("RTC flags / time: NOT READ (no safe initialized session)");
+    Serial.println("TIP: ACK + FAILED means startup detection may have failed.");
+    Serial.println("------------------------------");
+    return;
+  }
+  const bool init = rtc.initialized();
+  const bool lost = rtc.lostPower();
+  const DateTime d = rtc.now();
+  const bool calendar = d.isValid() && d.year() >= 2024 && d.year() <= 2099;
+  Serial.print("RTC initialized: ");
+  Serial.println(init ? "YES" : "NO");
+  Serial.print("RTC lost power: ");
+  Serial.println(lost ? "YES" : "NO");
+  Serial.print("RTC date in accepted range: ");
+  Serial.println(calendar ? "YES" : "NO");
+  Serial.print("RTC clock valid: ");
+  Serial.println((init && !lost && calendar) ? "YES" : "NO");
+  Serial.print("Raw RTC date: ");
+  Serial.print(d.year()); Serial.print('-');
+  Serial.print(d.month()); Serial.print('-');
+  Serial.print(d.day()); Serial.print(' ');
+  Serial.print(d.hour()); Serial.print(':');
+  Serial.print(d.minute()); Serial.print(':');
+  Serial.println(d.second());
+  Serial.println("------------------------------");
+}
+void handleRtcUsbLine(const char *line){
+  if(!strcmp(line,"RTC STATUS")){printRtcStatus();return;}
+  if(!strcmp(line,"RTC SHOW")){printRtcUtc();return;}
+  if(!strcmp(line,"RTC HELP")){
+    Serial.println("UTC SET: RTC UTC YYYY-MM-DD HH:MM:SS");
+    Serial.println("RTC READ: RTC SHOW");
+    Serial.println("RTC DIAG: RTC STATUS");return;
+  }
+  if(strncmp(line,"RTC UTC ",8)!=0){
+    Serial.println("Unknown command. Enter RTC HELP.");return;
+  }
+  if(!rtc_connected){
+    Serial.println("RTC not detected; unchanged.");return;
+  }
+  unsigned y=0,mo=0,day=0,hr=0,mi=0,se=0;char extra=0;
+  int parsed=sscanf(line+8,"%u-%u-%u %u:%u:%u%c",
+    &y,&mo,&day,&hr,&mi,&se,&extra);
+  if(parsed!=6 || y<2024 || y>2099 || mo<1 || mo>12 ||
+      day<1 || day>31 || hr>23 || mi>59 || se>59){
+    Serial.println("Invalid UTC date/time; use RTC HELP.");return;
+  }
+  DateTime candidate((uint16_t)y,(uint8_t)mo,(uint8_t)day,
+    (uint8_t)hr,(uint8_t)mi,(uint8_t)se);
+  if(!candidate.isValid()){
+    Serial.println("Invalid calendar date; RTC unchanged.");return;
+  }
+  rtc.adjust(candidate);rtc.start();
+  if(!rtcClockValid()){
+    Serial.println("RTC update failed verification.");return;
+  }
+  DateTime actual=rtc.now();
+  int32_t errorSeconds=(int32_t)actual.unixtime()-(int32_t)candidate.unixtime();
+  if(errorSeconds < -2 || errorSeconds > 2){
+    Serial.println("RTC readback differs; check connection.");return;
+  }
+  Serial.println("RTC now uses UTC; confirm it against a UTC clock.");
+  printRtcUtc();
+}
+void serviceRtcUsb(){
+  while(Serial.available()>0){
+    int raw=Serial.read();if(raw<0)break;
+    char c=(char)raw;
+    if(c=='\r'||c=='\n'){
+      if(rtcUsbOverflow)Serial.println("RTC command too long.");
+      else if(rtcUsbLength)handleRtcUsbLine(rtcUsbLine);
+      rtcUsbLength=0;rtcUsbOverflow=false;rtcUsbLine[0]=0;
+    }else if(c>=32 && c<=126 && !rtcUsbOverflow){
+      if((size_t)rtcUsbLength+1<sizeof(rtcUsbLine)){
+        rtcUsbLine[rtcUsbLength++]=c;rtcUsbLine[rtcUsbLength]=0;
+      }else rtcUsbOverflow=true;
+    }
+  }
+}
+// ---------------- End Rev073 USB RTC ----------------
+
 Adafruit_APDS9960 apds = Adafruit_APDS9960();
 Adafruit_LIS3MDL mag;
 Adafruit_LSM6DS33 lsm6ds33;
@@ -345,11 +471,162 @@ volatile bool audioWindowHasData = false;
 // This is an oscilloscope preview, not continuous/reconstructable audio.
 volatile int16_t pcmPreview[PCM_PREVIEW_SAMPLES]={};
 volatile uint32_t pcmPreviewSequence=0;
-float currentDB = 0.0f;  // Retained in the UART packet schema for the PSP AUDIO page.
+// A- and Z-weighted microphone RMS, with arbitrary +100 dBFS display offset.
+ // Only the MaTouch's external reference CAL converts these to dB SPL.
+float currentDB = 0.0f;
+float currentDBA = 0.0f;
+// Accumulators are modified only in the PDM callback and read atomically.
+volatile uint64_t audioEnergyZ=0;
+volatile float audioEnergyA=0;
+volatile uint32_t audioRmsSamples=0;
+// 16 kHz bilinear-transform digital approximation of IEC A-weighting,
+// normalized to 0 dB at 1 kHz. Three stable biquad sections (M4F).
+const float audioASos[3][5]={
+ {0.5290927743f,1.0581855485f,0.5290927743f,0.8215638180f,0.1687417768f},
+ {1.0f,-2.0002054318f,1.0002054529f,-1.7055096337f,0.7159875753f},
+ {1.0f,-1.9997945682f,0.9997945893f,-1.9838867573f,0.9839516664f}
+};
+float audioAState[3][2]={};
+static inline float audioAFilter(float sample){
+ float x=sample;
+ for(int i=0;i<3;++i){
+  float y=audioASos[i][0]*x+audioAState[i][0];
+  audioAState[i][0]=audioASos[i][1]*x-audioASos[i][3]*y+audioAState[i][1];
+  audioAState[i][1]=audioASos[i][2]*x-audioASos[i][4]*y;
+  x=y;
+ }
+ return x;
+}
 unsigned long lastAudioUpdate = 0;
 unsigned long lastAudioSampleTime = 0;
 uint32_t audioSampleSequence = 0;
 #define AUDIO_UPDATE_INTERVAL_MS 20UL
+
+
+// ---------------- Rev074 continuous ADPCM microphone stream ----------------
+// CLUE -> MaTouch UART is one-way; MaTouch records selected 10/15/30 s
+// intervals from a continuously transmitted 8 kHz compressed stream.
+// PDM = 16 kHz; average pairs to obtain 8 kHz. Four-bit IMA ADPCM.
+// Each independent ADP1 block contains 160 samples (20 ms) and has
+// its own predictor/index header for recovery after UART packet loss.
+// No filesystem, UART writes or dynamic allocations in the PDM callback.
+#define ADP_SAMPLES 160
+#define ADP_BYTES 80
+// 192 independent 20-ms packets = 3.84 s of buffering during heavy I2C.
+// The CLUE nRF52840 has RAM for the additional ~8.5 KB (to verify in IDE).
+#define ADP_QUEUE_BLOCKS 192
+static const int16_t adpStepTable[89]={
+ 7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,
+ 50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,
+ 230,253,279,307,337,371,408,449,494,544,598,658,724,796,
+ 876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,
+ 2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,
+ 7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767
+};
+static const int8_t adpIndexAdjust[8]={-1,-1,-1,-1,2,4,6,8};
+struct AdpPacket{
+ uint32_t sequence;
+ int16_t predictor;
+ uint8_t stepIndex;
+ uint8_t codes[ADP_BYTES];
+};
+static AdpPacket adpRing[ADP_QUEUE_BLOCKS];
+static volatile uint32_t adpWritten=0,adpRead=0,adpSequence=0,adpDropped=0;
+static uint16_t adpFrameSamples=0;
+static bool adpFrameOverflow=false,adpHavePair=false;
+static int16_t adpPairFirst=0,adpPredictor=0;
+static uint8_t adpIndex=0;
+static void adpSample(int16_t sample){
+ if(adpFrameSamples==0){
+  adpFrameOverflow=(adpWritten-adpRead>=ADP_QUEUE_BLOCKS);
+  if(adpFrameOverflow)++adpDropped;
+  if(!adpFrameOverflow){
+   AdpPacket &p=adpRing[adpWritten%ADP_QUEUE_BLOCKS];
+   p.sequence=adpSequence;
+   p.predictor=sample;
+   p.stepIndex=adpIndex;
+   memset(p.codes,0,sizeof(p.codes));
+  }
+  adpPredictor=sample;adpFrameSamples=1;return;
+ }
+ if(!adpFrameOverflow){
+  AdpPacket &p=adpRing[adpWritten%ADP_QUEUE_BLOCKS];
+  int step=adpStepTable[adpIndex];
+  int delta=(int)sample-(int)adpPredictor;
+  uint8_t code=0;
+  if(delta<0){code=8;delta=-delta;}
+  int difference=step>>3;
+  if(delta>=step){code|=4;delta-=step;difference+=step;}
+  if(delta>=step/2){code|=2;delta-=step/2;difference+=step/2;}
+  if(delta>=step/4){code|=1;difference+=step/4;}
+  int predicted=(int)adpPredictor+((code&8)?-difference:difference);
+  adpPredictor=(int16_t)constrain(predicted,-32768,32767);
+  adpIndex=(uint8_t)constrain((int)adpIndex+adpIndexAdjust[code&7],0,88);
+  uint16_t nibble=adpFrameSamples-1;
+  if(nibble&1)p.codes[nibble/2]|=(code<<4);
+  else p.codes[nibble/2]=code&15;
+ }
+ ++adpFrameSamples;
+ if(adpFrameSamples==ADP_SAMPLES){
+  ++adpSequence;
+  if(!adpFrameOverflow)++adpWritten;
+  adpFrameSamples=0;
+ }
+}
+static void adpFeedPcm(const int16_t *pcm,int count){
+ for(int i=0;i<count;++i){
+  if(!adpHavePair){adpPairFirst=pcm[i];adpHavePair=true;}
+  else{
+   int32_t mean=((int32_t)adpPairFirst+(int32_t)pcm[i])/2;
+   adpHavePair=false;
+   // Rev074 active WAV sections were ~-70 dBFS; boost recording PCM only.
+   // Do not alter the AUD1 or PCM1 stream used for science and display.
+   int32_t boosted=mean*96;
+   if(boosted>32767)boosted=32767;
+   if(boosted< -32768)boosted=-32768;
+   adpSample((int16_t)boosted);
+  }
+ }
+}
+static void sendAdpcmBlocks(){
+ if(!pyportalUartStarted || !pdm_connected)return;
+ static const char b64[]=
+   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+ // Rev075's fixed 48-packet limit produced repeatable 48-packet WAV
+ // segments separated by gaps. Audio is 50 packets/s; sending only 48
+ // per costly thermal/sensor pass can never catch up when a pass >960 ms.
+ // Drain all available queued packets; the loop cap bounds time if the
+ // producer keeps running. UART is 230400 baud, substantially faster than
+ // the ongoing ~6.5 kB/s ADP1 stream. Sensor packet formats unchanged.
+ for(int sent=0;sent<ADP_QUEUE_BLOCKS;++sent){
+  AdpPacket packet;
+  noInterrupts();
+  bool have=adpRead!=adpWritten;
+  if(have){
+   packet=adpRing[adpRead%ADP_QUEUE_BLOCKS];
+   ++adpRead;
+  }
+  interrupts();
+  if(!have)break;
+  char line[170];
+  int n=snprintf(line,sizeof(line),"ADP1,%lu,%d,%u,",
+    (unsigned long)packet.sequence,(int)packet.predictor,
+    (unsigned)packet.stepIndex);
+  if(n<=0 || n+110>(int)sizeof(line))continue;
+  for(unsigned i=0;i<ADP_BYTES;i+=3){
+   uint8_t x=packet.codes[i];
+   uint8_t y=i+1<ADP_BYTES?packet.codes[i+1]:0;
+   uint8_t z=i+2<ADP_BYTES?packet.codes[i+2]:0;
+   line[n++]=b64[x>>2];
+   line[n++]=b64[((x&3)<<4)|(y>>4)];
+   line[n++]=(i+1<ADP_BYTES)?b64[((y&15)<<2)|(z>>6)]:'=';
+   line[n++]=(i+2<ADP_BYTES)?b64[z&63]:'=';
+  }
+  line[n++]='\n';
+  Serial1.write((const uint8_t*)line,n);
+ }
+}
+ // ---------------- End Rev074 ADPCM ----------------
 
 void onPDMdata() {
   int bytesAvailable = PDM.available();
@@ -361,8 +638,14 @@ void onPDMdata() {
     int16_t v = sampleBuffer[i];
     if (v < audioWindowMin) audioWindowMin = v;
     if (v > audioWindowMax) audioWindowMax = v;
+    audioEnergyZ+=(uint64_t)((int32_t)v*(int32_t)v);
+    float weighted=audioAFilter((float)v);
+    audioEnergyA+=weighted*weighted;
+    ++audioRmsSamples;
   }
   audioWindowHasData = true;
+  // Rev074 compression stays in memory; UART transmits from the main loop.
+  adpFeedPcm(sampleBuffer,count);
   // Keep the real signed PCM signal intact; pick 24 evenly spaced samples.
   // The main loop sends at most one snapshot per 40 ms to protect UART.
   if(count>=PCM_PREVIEW_SAMPLES){
@@ -372,6 +655,105 @@ void onPDMdata() {
     }
     pcmPreviewSequence++;
   }
+}
+
+
+// ---------------- 068: ASP fault journal + hardware watchdog ----------------
+// Nordic nRF52840 hardware WDT resets after 15 seconds without a completed
+// main-loop pass. No watchdog feeding in sensor subroutines or interrupts:
+// a genuinely wedged I2C transaction must trigger a reset.
+// Adafruit nRF52 Wire's requestFrom()/endTransmission() have unbounded
+// internal waits and *no* setTimeout() API; do NOT assume calling that works.
+enum AspWorkStage : uint8_t {
+  ASP_IDLE=0, ASP_I2C_PROBE=1, ASP_MLX_READ=2,
+  ASP_RANGE_READ=3, ASP_RANGE_INIT=4, ASP_AHT_READ=5,
+  ASP_UART_WRITE=7, ASP_OTHER_I2C=8
+};
+struct AspFaultJournal {
+  uint32_t magic;
+  uint32_t count;
+  uint8_t stage;
+  uint8_t stageInverse;
+  uint16_t reserved;
+};
+// The .noinit section is not zeroed by C startup. WDT resets generally
+// preserve RAM; watchdog reset *reason* is checked before trusting it.
+__attribute__((section(".noinit"))) volatile AspFaultJournal aspFaultJournal;
+#define ASP_FAULT_MAGIC 0x41535068UL
+#define ASP_WDT_FEED 0x6E524635UL
+#define ASP_WDT_TIMEOUT_S 15UL
+static bool aspWatchdogEnabled=false;
+static bool aspLastRestartWdt=false;
+static uint32_t aspRecoveries=0,aspI2cErrors=0,aspSlowReads=0;
+static uint32_t aspLastI2cDurationMs=0;
+static uint8_t aspLastFaultStage=ASP_IDLE;
+static uint8_t aspCurrentStage=ASP_IDLE;
+
+const char* aspStageName(uint8_t stage){
+  switch(stage){
+    case ASP_I2C_PROBE:return "I2C PROBE";
+    case ASP_MLX_READ:return "MLX90640";
+    case ASP_RANGE_READ:return "VL53L4CX";
+    case ASP_RANGE_INIT:return "RANGE INIT";
+    case ASP_AHT_READ:return "AHT20";
+    case ASP_UART_WRITE:return "UART TX";
+    case ASP_OTHER_I2C:return "OTHER I2C";
+    default:return "UNKNOWN/IDLE";
+  }
+}
+// Arduino IDE synthesizes function prototypes ahead of user-defined enums.
+// A uint8_t parameter is compatible with AspWorkStage values and prevents
+// auto-prototypes from referring to an enum that is not yet declared.
+void aspStage(uint8_t stage){
+  aspCurrentStage=stage;
+  aspFaultJournal.stage=stage;
+  aspFaultJournal.stageInverse=(uint8_t)(~stage);
+}
+void aspCountI2cError(){if(aspI2cErrors<0xFFFFFFFFUL)aspI2cErrors++;}
+void aspCountSlowRead(uint32_t elapsedMs){
+  aspLastI2cDurationMs=elapsedMs;
+  if(elapsedMs>=2000UL && aspSlowReads<0xFFFFFFFFUL)aspSlowReads++;
+}
+void aspLoadResetRecord(){
+  // nRF52840 RESETREAS DOG is bit 1. Write-1-to-clear after taking copy.
+  const uint32_t reason=NRF_POWER->RESETREAS;
+  NRF_POWER->RESETREAS=reason;
+  aspLastRestartWdt=(reason & (1UL<<1))!=0;
+  bool valid=(aspFaultJournal.magic==ASP_FAULT_MAGIC) &&
+             ((uint8_t)(aspFaultJournal.stage ^ aspFaultJournal.stageInverse)==0xFFU) &&
+             aspFaultJournal.stage<=ASP_OTHER_I2C &&
+             aspFaultJournal.count<100000UL;
+  aspRecoveries=aspLastRestartWdt?(valid?aspFaultJournal.count+1UL:1UL):0UL;
+  aspLastFaultStage=aspLastRestartWdt&&valid?aspFaultJournal.stage:ASP_IDLE;
+  aspFaultJournal.magic=ASP_FAULT_MAGIC;
+  aspFaultJournal.count=aspRecoveries;
+  aspStage(ASP_IDLE);
+  Serial.print("ASP reset reason bits: 0x");
+  Serial.println(reason,HEX);
+  if(aspLastRestartWdt){
+    Serial.print("WATCHDOG RECOVERY #");Serial.print(aspRecoveries);
+    Serial.print("  suspected stalled stage: ");
+    Serial.println(aspStageName(aspLastFaultStage));
+  }
+}
+void aspStartWatchdog(){
+  // Bootloader/other runtime may have started WDT. Never alter an existing
+  // watchdog's locked CONFIG/CRV/RREN; only manage one we start ourselves.
+  if(NRF_WDT->RUNSTATUS!=0){
+    Serial.println("ASP: WDT already running; not reconfigured");
+    aspWatchdogEnabled=false;
+    return;
+  }
+  NRF_WDT->CONFIG=0; // pause during debugger HALT and CPU sleep
+  NRF_WDT->CRV=ASP_WDT_TIMEOUT_S*32768UL-1UL;
+  NRF_WDT->RREN=1UL;
+  NRF_WDT->TASKS_START=1UL;
+  aspWatchdogEnabled=true;
+  NRF_WDT->RR[0]=ASP_WDT_FEED;
+  Serial.println("ASP watchdog armed: 15s; main-loop feed only");
+}
+void aspFeedWatchdog(){
+  if(aspWatchdogEnabled)NRF_WDT->RR[0]=ASP_WDT_FEED;
 }
 
 // ---------------- Other Globals ----------------
@@ -790,7 +1172,12 @@ void checkAHT(bool forceCheck) {
 
   lastAhtCheck = now;
   bool wasConnected = aht_connected;
+  aspStage(ASP_AHT_READ);
+  unsigned long ahtStart=millis();
   aht_connected = aht.begin();
+  aspCountSlowRead(millis()-ahtStart);
+  aspStage(ASP_IDLE);
+  if(!aht_connected)aspCountI2cError();
 
   if (aht_connected && !wasConnected) {
     Serial.println("External AHTx0 ONLINE");
@@ -817,11 +1204,16 @@ void updateAmbientReading(bool forceRead) {
 
   lastAhtSample = now;
   sensors_event_t humidityEvent, tempEvent;
+  aspStage(ASP_AHT_READ);
+  unsigned long ahtReadStart=millis();
   aht.getEvent(&humidityEvent, &tempEvent);
+  aspCountSlowRead(millis()-ahtReadStart);
+  aspStage(ASP_IDLE);
 
   if (isnan(tempEvent.temperature) || isnan(humidityEvent.relative_humidity)) {
     aht_connected = false;
     ambientReadingValid = false;
+    aspCountI2cError();
     Serial.println("External AHTx0 read failed - OFFLINE");
     return;
   }
@@ -839,51 +1231,17 @@ bool readAmbient(float &temperatureC, float &humidityPercent) {
   return true;
 }
 
-// ---------------- LTR390 UV ----------------
-void updateUVSensor() {
-  if (!ltr_connected) {
-    uvReadingValid = false;
-    return;
-  }
-
-  if (!ltr.newDataAvailable()) return;
-
-  uint32_t candidateRaw = ltr.readUVS();
-  unsigned long now = millis();
-
-  // LTR390 UVS data is a 20-bit measurement. Any value above 0xFFFFF
-  // is an impossible/corrupt read and must never be transmitted or saved.
-  if (candidateRaw > UV_RAW_MAX) {
-    uvReadingValid = false;
-    lastUvSampleTime = now;
-    uvSampleSequence++;
-    Serial.print("LTR390 rejected invalid UV raw: ");
-    Serial.println(candidateRaw);
-    return;
-  }
-
-  uvRaw = candidateRaw;
-
-  // With 20-bit resolution and 18x gain, Adafruit's UVI conversion uses
-  // approximately 2300 counts per UV Index.
-  uvIndex = uvRaw / 2300.0f;
-  uvReadingValid = true;
-
-  lastUvSampleTime = now;
-  uvSampleSequence++;
-  if (now - lastUvReportTime >= UV_REPORT_INTERVAL_MS) {
-    lastUvReportTime = now;
-    Serial.print("LTR390 UV raw: ");
-    Serial.print(uvRaw);
-    Serial.print("  UVI: ");
-    Serial.println(uvIndex, 2);
-  }
-}
-
 // ---------------- Thermal Camera + Distance ----------------
 bool i2cDevicePresent(uint8_t address) {
+  AspWorkStage previous=(AspWorkStage)aspCurrentStage;
+  aspStage(ASP_I2C_PROBE);
+  unsigned long since=millis();
   Wire.beginTransmission(address);
-  return Wire.endTransmission() == 0;
+  uint8_t err=Wire.endTransmission();
+  aspCountSlowRead(millis()-since);
+  aspStage(previous);
+  if(err!=0)aspCountI2cError();
+  return err==0;
 }
 
 void interpolateThermalImage(float *input, int width, int height,
@@ -1015,10 +1373,15 @@ void serviceRangeSensor() {
   lastRangePollTime = now;
 
   uint8_t newDataReady = 0;
+  aspStage(ASP_RANGE_READ);
+  uint32_t rangeQueryStart=millis();
   VL53L4CX_Error status =
       rangeSensor.VL53L4CX_GetMeasurementDataReady(&newDataReady);
+  aspCountSlowRead(millis()-rangeQueryStart);
+  aspStage(ASP_IDLE);
 
   if (status != VL53L4CX_ERROR_NONE) {
+    aspCountI2cError();
     range_connected = false;
     distanceReadingValid = false;
     distanceOutOfRange = false;
@@ -1031,7 +1394,11 @@ void serviceRangeSensor() {
   if (!newDataReady) return;
 
   VL53L4CX_MultiRangingData_t data;
+  aspStage(ASP_RANGE_READ);
+  rangeQueryStart=millis();
   status = rangeSensor.VL53L4CX_GetMultiRangingData(&data);
+  aspCountSlowRead(millis()-rangeQueryStart);
+  aspStage(ASP_IDLE);
 
   // IMPORTANT: the ST driver only performs its extended-range unwrap when it
   // internally sees exactly one object in consecutive frames. Filtering the
@@ -1187,11 +1554,15 @@ bool updateThermalTelemetry() {
   // all setup/recheck/other telemetry and measurement paths remain unchanged.
   Wire.setClock(400000UL);
   const unsigned long readStartMs = millis();
+  aspStage(ASP_MLX_READ);
   const int thermalReadStatus = mlx.getFrame(mlxFrame);
   const unsigned long readDoneMs = millis();
   Wire.setClock(100000UL);
+  aspStage(ASP_IDLE);
+  aspCountSlowRead(readDoneMs-readStartMs);
   thermalDiagReadMs = readDoneMs - readStartMs;
   if (thermalReadStatus != 0) {
+    aspCountI2cError();
     ++thermalDiagReadErrors;
     thermalReadingValid = false;
     return false;
@@ -1359,19 +1730,22 @@ void updateAudioTelemetry() {
   lastAudioUpdate = now;
 
   noInterrupts();
-  bool hasData = audioWindowHasData;
-  int16_t localMin = audioWindowMin;
-  int16_t localMax = audioWindowMax;
-  audioWindowMin = 32767;
-  audioWindowMax = -32768;
-  audioWindowHasData = false;
+  uint64_t rawEnergy=audioEnergyZ;
+  float weightedEnergy=audioEnergyA;
+  uint32_t n=audioRmsSamples;
+  audioEnergyZ=0;audioEnergyA=0;audioRmsSamples=0;
+  audioWindowMin=32767;audioWindowMax=-32768;audioWindowHasData=false;
   interrupts();
-
-  if (!hasData) return;
-  int32_t amplitude = (int32_t)localMax - (int32_t)localMin;
-  if (amplitude < 1) amplitude = 1;
-  currentDB = 25.0f * log10((double)amplitude);
-  lastAudioSampleTime = now;
+  if(!n)return;
+  const float zRms=sqrtf((float)((double)rawEnergy/(double)n));
+  const float aRms=sqrtf(max(0.0f,weightedEnergy/(float)n));
+  // Display-only reference level 100 + dBFS. A calibration offset is
+  // mandatory before either reading can be called absolute dBA/dBZ SPL.
+  currentDB=constrain(100.0f+20.0f*log10f(max(zRms,0.001f)/32768.0f),
+    0.0f,140.0f);
+  currentDBA=constrain(100.0f+20.0f*log10f(max(aRms,0.001f)/32768.0f),
+    0.0f,140.0f);
+  lastAudioSampleTime=now;
   audioSampleSequence++;
 }
 
@@ -1454,6 +1828,21 @@ void updatePowerCellTelemetry(bool forceRead) {
 
 // HWD1 is additive: legacy CLUE1 / SYS1 / EXT1 remain unchanged.
 // Fields: SHT31,BMP280,APDS9960,LIS3MDL,LSM6DS33,PDM_MIC,GAS_BLE_RECENT.
+// ASD1 is additive and never changes any existing UART record format.
+// recovery_count,last_fault_stage,wdt_running,i2c_errors,slow_reads,
+// thermal_read_errors,thermal_online,range_online
+void sendAspDiagnosticsTelemetry(){
+  if(!pyportalUartStarted)return;
+  Serial1.print("ASD1,");
+  Serial1.print(aspRecoveries);Serial1.print(',');
+  Serial1.print(aspLastRestartWdt?(unsigned)aspLastFaultStage:0U);Serial1.print(',');
+  Serial1.print(NRF_WDT->RUNSTATUS?1:0);Serial1.print(',');
+  Serial1.print(aspI2cErrors);Serial1.print(',');
+  Serial1.print(aspSlowReads);Serial1.print(',');
+  Serial1.print(thermalDiagReadErrors);Serial1.print(',');
+  Serial1.print(mlx_connected?1:0);Serial1.print(',');
+  Serial1.println(range_connected?1:0);
+}
 void sendHardwareInventory(){
   if(!pyportalUartStarted)return;
   Serial1.print("HWD1,");
@@ -1472,14 +1861,17 @@ void sendSystemTelemetry() {
   // Future PSP code can use this for its unchanged Home clock and SYSTEM health page.
   float internalTempC = sht.readTemperature();
   float internalHumidity = sht.readHumidity();
-  uint32_t rtcEpoch = rtc_connected ? rtc.now().unixtime() : 0;
+  // Send UTC-format marker immediately before the backward-compatible SYS1.
+  bool utcValid=rtcClockValid();
+  uint32_t rtcEpoch=utcValid?rtc.now().unixtime():0;
+  Serial1.println("RTZ1,UTC");
 
   Serial1.print("SYS1,");
   Serial1.print(rtcEpoch); Serial1.print(',');
   Serial1.print(internalTempC, 2); Serial1.print(',');
   Serial1.print(internalHumidity, 2); Serial1.print(',');
   Serial1.print(aht_connected ? 1 : 0); Serial1.print(',');
-  Serial1.print(rtc_connected ? 1 : 0); Serial1.print(',');
+  Serial1.print(utcValid ? 1 : 0); Serial1.print(',');
   Serial1.print(powerCellConnected ? 1 : 0); Serial1.print(',');
   Serial1.print(powerCellReadingValid ? powerCellPercent : -1.0f, 1); Serial1.print(',');
   Serial1.println(powerCellReadingValid ? powerCellVoltage : -1.0f, 3);
@@ -1492,10 +1884,13 @@ void sendExternalTelemetry() {
   checkExternalSensors(false);
 
   bool distanceValid = distanceReadingValid;
-  bool thermalValid = thermalReadingValid;
+  // Keep EXT1's other sensor fields/schema unchanged; report thermal invalid
+  // when the local thermal mode is not selected instead of stale temperatures.
+  bool thermalValid = (currentMode == 2) && thermalReadingValid;
 
-  // Keep the existing distance + thermal fields in the same positions so the
-  // current Tricorder parser remains backward-compatible. UV is appended.
+  // Keep Rev078 thermal quiet-only validity and range fields unchanged.
+  // Four trailing EXT1 UV fields remain to preserve MaTouch parser positions.
+  // LTR390 is no longer on this CLUE; UV will come from GPS ESP32-C6.
   Serial1.print("EXT1,");
   Serial1.print(range_connected ? 1 : 0); Serial1.print(',');
   Serial1.print(distanceValid ? cachedDistanceM : -1.0f, 2); Serial1.print(',');
@@ -1504,10 +1899,10 @@ void sendExternalTelemetry() {
   Serial1.print(thermalValid ? thermalCenterC : -999.0f, 2); Serial1.print(',');
   Serial1.print(thermalValid ? thermalMinC : -999.0f, 2); Serial1.print(',');
   Serial1.print(thermalValid ? thermalMaxC : -999.0f, 2); Serial1.print(',');
-  Serial1.print(ltr_connected ? 1 : 0); Serial1.print(',');
-  Serial1.print(uvReadingValid ? 1 : 0); Serial1.print(',');
-  Serial1.print(uvReadingValid ? uvRaw : 0); Serial1.print(',');
-  Serial1.println(uvReadingValid ? uvIndex : -1.0f, 3);
+  Serial1.print(0); Serial1.print(',');
+  Serial1.print(0); Serial1.print(',');
+  Serial1.print(0); Serial1.print(',');
+  Serial1.println(-1.0f, 3);
 }
 
 
@@ -1546,7 +1941,8 @@ void sendColorTelemetry() {
 void sendAudioTelemetry() {
   Serial1.print("AUD1,");
   Serial1.print(lastAudioSampleTime); Serial1.print(',');
-  Serial1.println(currentDB, 2);
+  Serial1.print(currentDB, 2); Serial1.print(',');
+  Serial1.println(currentDBA, 2);
 }
 
 // 052: Fixed-length hex encoding of 24 16-bit, signed PCM amplitude samples.
@@ -1679,14 +2075,6 @@ void sendThermalTelemetry() {
   Serial1.println(thermalReadingValid ? thermalMaxC : -999.0f, 3);
 }
 
-void sendUVTelemetry() {
-  Serial1.print("UV1,");
-  Serial1.print(lastUvSampleTime); Serial1.print(',');
-  Serial1.print(uvReadingValid ? 1 : 0); Serial1.print(',');
-  Serial1.print(uvReadingValid ? uvRaw : 0); Serial1.print(',');
-  Serial1.println(uvReadingValid ? uvIndex : -1.0f, 3);
-}
-
 void sendFastSensorTelemetry() {
   if (!pyportalUartStarted) return;
 
@@ -1717,31 +2105,29 @@ void sendFastSensorTelemetry() {
     sendAudioTelemetry();
   }
 
-  // Preview has its own throttle; AUD1 science data retains its existing rate.
+  // Preview is retained for the on-screen oscilloscope.
   sendPcmPreview();
+  // Continuous compressed audio for optional real recordings on MaTouch.
+  sendAdpcmBlocks();
 
   if (distanceSampleSequence != lastDistancePacketSequence) {
     lastDistancePacketSequence = distanceSampleSequence;
     sendDistanceTelemetry();
   }
 
-  if (uvSampleSequence != lastUvPacketSequence) {
-    lastUvPacketSequence = uvSampleSequence;
-    sendUVTelemetry();
-  }
-
   // Thermal acquisition is scheduled once in loop(). UART simply publishes
   // each newly completed cached frame; it never initiates a camera read.
-  if (thermalSampleSequence != lastThermalPacketSequence) {
-    lastThermalPacketSequence = thermalSampleSequence;
-    sendThermalTelemetry();
+  if (currentMode == 2) {
+    if (thermalSampleSequence != lastThermalPacketSequence) {
+      lastThermalPacketSequence = thermalSampleSequence;
+      sendThermalTelemetry();
+    }
+    // Complete-frame previews are also transmitted only in THERMAL QUIET.
+    sendThermalFrameChunk();
   }
-  // Ship the whole compact image immediately after fast sensor packets.
-  // This is intentionally one bounded burst per acquired camera frame.
-  sendThermalFrameChunk();
   // Optional 2-second diagnostic packet; all existing packet schemas retained.
   const unsigned long diagNowMs=millis();
-  if(diagNowMs-lastThermalDiagPacketTime>=2000UL){
+  if(currentMode == 2 && diagNowMs-lastThermalDiagPacketTime>=2000UL){
     lastThermalDiagPacketTime=diagNowMs;
     Serial1.print("THD1,");
     Serial1.print(thermalDiagReadMs); Serial1.print(',');
@@ -1846,6 +2232,83 @@ void startBleUartPeripheral() {
   Serial.println("ASP BLE UART peripheral advertising");
 }
 
+// 080: Round-bezel-safe diagnostics (visual layout only).
+// Center each complete label/value line in the visible circular viewport.
+// Preserve all nine readings, their colors, the 1 Hz refresh, and science data.
+static void drawAspDiagRow(GFXcanvas16 *canvas, int y,
+                           const char *label, const char *value,
+                           uint16_t valueColor) {
+  // Standard 5x7 Adafruit_GFX font occupies 6 pixels per character at size 1.
+  const int widthPx = (int)(strlen(label) + strlen(value)) * 6;
+  const int x = (ARCADA_TFT_WIDTH - widthPx) / 2;
+  canvas->setCursor(x, y);
+  canvas->setTextColor(COLOR_WHITE);
+  canvas->print(label);
+  canvas->setTextColor(valueColor);
+  canvas->print(value);
+}
+
+// The original square layout was clipped by the round ASP bezel.
+// Body rows now stay in the central, readable portion of the 240x240 display.
+void displayAspDiagnostics() {
+  GFXcanvas16 *canvas = arcada.getCanvas();
+  canvas->fillScreen(ARCADA_BLACK);
+  canvas->setTextWrap(false);
+
+  canvas->setTextSize(2);
+  canvas->setTextColor(TITLE_COLOR);
+  const char *heading = "DIAGNOSTICS";
+  const int headingWidthPx = (int)strlen(heading) * 12;
+  canvas->setCursor((ARCADA_TFT_WIDTH - headingWidthPx) / 2, 34);
+  canvas->print(heading);
+  canvas->drawFastHLine(45, 55, 150, TITLE_COLOR);
+
+  canvas->setTextSize(1);
+  drawAspDiagRow(canvas, 64, "THERMAL: ",
+                 mlx_connected ? "ONLINE" : "OFFLINE",
+                 mlx_connected ? PLOT_GREEN : PLOT_RED);
+  drawAspDiagRow(canvas, 80, "RANGE: ",
+                 range_connected ? "ONLINE" : "OFFLINE",
+                 range_connected ? PLOT_GREEN : PLOT_RED);
+
+  char value[20];
+  snprintf(value, sizeof(value), "%lu", (unsigned long)aspI2cErrors);
+  drawAspDiagRow(canvas, 96, "I2C ERRORS: ", value, COLOR_WHITE);
+  snprintf(value, sizeof(value), "%lu", (unsigned long)thermalDiagReadErrors);
+  drawAspDiagRow(canvas, 112, "THERM FAIL: ", value, COLOR_WHITE);
+  snprintf(value, sizeof(value), "%lu", (unsigned long)aspSlowReads);
+  drawAspDiagRow(canvas, 128, "SLOW I2C: ", value, COLOR_WHITE);
+  snprintf(value, sizeof(value), "%lu", (unsigned long)aspRecoveries);
+  drawAspDiagRow(canvas, 144, "RECOVERIES: ", value, COLOR_WHITE);
+  drawAspDiagRow(canvas, 160, "WATCHDOG: ",
+                 aspWatchdogEnabled ? "ARMED" : "EXTERNAL/OFF", COLOR_WHITE);
+  drawAspDiagRow(canvas, 176, "LAST FAULT: ",
+                 aspLastRestartWdt ? aspStageName(aspLastFaultStage) : "NONE",
+                 aspLastRestartWdt ? PLOT_RED : COLOR_WHITE);
+  snprintf(value, sizeof(value), "%lu min",
+           (unsigned long)(millis() / 60000UL));
+  drawAspDiagRow(canvas, 192, "UPTIME: ", value, COLOR_WHITE);
+}
+
+// ---------------- LAMBDA instruction screen (Rev078) ----------------
+// Display only: color sampling, proximity LED and ASP UART data stay active.
+void displayLambdaInstructions() {
+  GFXcanvas16 *canvas = arcada.getCanvas();
+  canvas->fillScreen(ARCADA_BLACK);
+  canvas->setTextWrap(false);
+  canvas->setTextSize(2);
+  canvas->setTextColor(TITLE_COLOR);
+  canvas->setCursor(84,12); canvas->print("LAMBDA");
+  canvas->drawFastHLine(10,40,220,BORDER_COLOR);
+  canvas->setCursor(12,54); canvas->print("Place object");
+  canvas->setCursor(12,74); canvas->print("near sensor.");
+  canvas->setCursor(12,111); canvas->print("Light activates");
+  canvas->setCursor(12,131); canvas->print("automatically.");
+  canvas->setCursor(12,175); canvas->print("Press SAVE on");
+  canvas->setCursor(12,195); canvas->print("ASP to record");
+  canvas->setCursor(12,215); canvas->print("scan.");
+}
+
 // ---------------- Fast Mode Transition ----------------
 void showModeTransition() {
   GFXcanvas16 *canvas = arcada.getCanvas();
@@ -1857,6 +2320,11 @@ void showModeTransition() {
     arcada.blitFrameBuffer(0, 0, false, true);
     return;
   }
+  if(currentMode==3){
+    displayAspDiagnostics();
+    arcada.blitFrameBuffer(0,0,false,true);
+    return;
+  }
   const char *label = currentMode == 1 ? "LAMBDA" : "MOIRE";
   drawCenteredStatusLine(canvas, label, ARCADA_TFT_HEIGHT / 2 - 8, TITLE_COLOR);
   arcada.blitFrameBuffer(0, 0, false, true);
@@ -1866,6 +2334,7 @@ void showModeTransition() {
 
 void setup() {
   Serial.begin(115200);
+  aspLoadResetRecord();
   Serial.println("ASP tricorder sensor head starting");
   Serial.println("PSP telemetry will start after a 5-second boot delay");
 
@@ -1901,16 +2370,6 @@ void setup() {
   checkAHT(true);
   if (aht_connected) updateAmbientReading(true);
 
-  ltr_connected = ltr.begin();
-  if (ltr_connected) {
-    ltr.setMode(LTR390_MODE_UVS);
-    ltr.setGain(LTR390_GAIN_18);
-    ltr.setResolution(LTR390_RESOLUTION_20BIT);
-    Serial.println("LTR390 UV ONLINE");
-  } else {
-    Serial.println("LTR390 UV OFFLINE");
-  }
-
 rtc_connected = rtc.begin();
 
 if (rtc_connected) {
@@ -1918,8 +2377,9 @@ if (rtc_connected) {
 
   rtc.start();
 
-  // TEMPORARY - uncomment this ONCE to set the clock
-  // rtc.adjust(DateTime(2026, 9, 10, 10, 30, 0));
+  // The RTC may still contain old Eastern wall time after this flash.
+  Serial.println("UTC RTC setup required once. Type RTC HELP via USB.");
+  printRtcUtc();
 
 } else {
   Serial.println("PCF8523 RTC OFFLINE");
@@ -1948,11 +2408,19 @@ if (rtc_connected) {
   blueBuffer.clear();
   lastSampleTime = millis();
 
-  currentMode = 0;
+  // Rev070: after an actual watchdog reset, show the fault report
+  // automatically rather than waiting for unresponsive LEFT/RIGHT buttons.
+  // A normal cold boot or manually requested reset still starts at MOIRE.
+  currentMode = aspLastRestartWdt ? 3 : 0;
+  Serial.print("Startup display: ");
+  Serial.println(aspLastRestartWdt ? "ASP DIAGNOSTICS (WATCHDOG RECOVERY)"
+                                  : "MOIRE");
   Serial.println("Modes:");
   Serial.println(" 0 = Moire");
   Serial.println(" 1 = Lambda / Color");
   Serial.println(" Thermal + Range: background telemetry only");
+  Serial.println(" 2 = Thermal Quiet");
+  Serial.println(" 3 = ASP Diagnostics");
 
   checkExternalSensors(true);
   Serial.println(mlx_connected ? "MLX90640 ONLINE" : "MLX90640 OFFLINE");
@@ -1985,15 +2453,29 @@ if (rtc_connected) {
         (int)((RADIAL_LINE_EDGE_THICKNESS - RADIAL_LINE_CENTER_THICKNESS) * t);
     radialSegmentCount++;
   }
+  // Start only after all sensor/BLE/display initialization has finished.
+  // A failed setup remains visibly/serially diagnosable rather than
+  // getting trapped in a watchdog reboot cycle.
+  aspStartWatchdog();
+  if (aspLastRestartWdt) {
+    // Draw immediately after initialization so the recovery count and
+    // suspected stalled stage are visible even before telemetry resumes.
+    // Keep the normal 1 Hz diagnostics refresh from loop().
+    showModeTransition();
+    prevMode = currentMode;
+    displayDirty = false;
+    lastDisplayRenderTime = millis();
+  }
 }
 
 void loop() {
+  serviceRtcUsb();
   // Keep D1/TX inactive during power-up, then start telemetry after both boards boot.
   if (!pyportalUartStarted && millis() >= PYPORTAL_UART_START_DELAY_MS) {
     Serial1.begin(PYPORTAL_BAUD);
     pyportalUartStarted = true;
     lastTelemetryTime = millis();
-    Serial.println("PSP telemetry active on CLUE D1/TX at 115200 baud");
+    Serial.println("PSP telemetry active on CLUE D1/TX at 230400 baud");
   }
 
   // ----------------------------------------------------------------------
@@ -2010,14 +2492,14 @@ void loop() {
 
   if (buttons & ARCADA_BUTTONMASK_RIGHT) {
     currentMode++;
-    if (currentMode > 2) currentMode = 0;
+    if (currentMode > 3) currentMode = 0;
     digitalWrite(WHITE_LED, LOW);
     modeChanged = true;
   }
 
   if (buttons & ARCADA_BUTTONMASK_LEFT) {
     currentMode--;
-    if (currentMode < 0) currentMode = 2;
+    if (currentMode < 0) currentMode = 3;
     digitalWrite(WHITE_LED, LOW);
     modeChanged = true;
   }
@@ -2037,6 +2519,8 @@ void loop() {
     displayDirty = true;
     lastDisplayRenderTime = 0;
     showModeTransition();
+    aspStage(ASP_IDLE);
+    aspFeedWatchdog();
     yield();
     return;
   }
@@ -2051,8 +2535,12 @@ void loop() {
   // ----------------------------------------------------------------------
   // Read only what the current local display needs before rendering. All
   // unrelated sensor/telemetry work is deferred until after the screen update.
-  if (currentMode == 0) updateMotionCache(false);
-  if (currentMode == 1) updateColorCache(false);
+  if(currentMode==0){
+    aspStage(ASP_OTHER_I2C);updateMotionCache(false);aspStage(ASP_IDLE);
+  }
+  if(currentMode==1){
+    aspStage(ASP_OTHER_I2C);updateColorCache(false);aspStage(ASP_IDLE);
+  }
 
   uint32_t now = millis();
 
@@ -2062,10 +2550,11 @@ void loop() {
   // Exactly one place is allowed to request a new MLX90640 frame. The local
   // display and PSP UART both consume that same completed cached frame, so
   // their timers cannot drift in and out of phase.
-  // In THERMAL QUIET mode (2), keep all thermal/background science telemetry.
-  unsigned long thermalSampleInterval=THERMAL_BACKGROUND_SAMPLE_INTERVAL_MS;
-
-  if (now - lastThermalServiceTime >= thermalSampleInterval) {
+  // MLX90640 getFrame() is blocking. Only acquire in the blank THERMAL QUIET
+  // mode so MOIRE, LAMBDA and ASP DIAGNOSTICS remain responsive.
+  // Other sensor reads and their UART telemetry remain active in all modes.
+  if (currentMode == 2 &&
+      now - lastThermalServiceTime >= THERMAL_ACTIVE_SAMPLE_INTERVAL_MS) {
     lastThermalServiceTime = now;
     updateThermalTelemetry();
   }
@@ -2083,7 +2572,7 @@ void loop() {
       redBuffer.push((float)cachedColorRed);
       greenBuffer.push((float)cachedColorGreen);
       blueBuffer.push((float)cachedColorBlue);
-      displayDirty = true;
+      // Rev078 LAMBDA is a static instruction page; don't repaint for RGB data.
     }
   }
 
@@ -2100,10 +2589,13 @@ void loop() {
   bool rendered = false;
   unsigned long renderInterval = MOIRE_RENDER_INTERVAL_MS;
   if (currentMode == 1) renderInterval = COLOR_RENDER_INTERVAL_MS;
+  if (currentMode == 3) renderInterval = 1000UL;
 
 
   bool renderDue = (currentMode != 2) && displayDirty;
-  if (currentMode != 2 && now - lastDisplayRenderTime >= renderInterval) {
+  // Instruction-only LAMBDA page needs repainting only on mode entry.
+  if (currentMode != 2 && currentMode != 1 &&
+      now - lastDisplayRenderTime >= renderInterval) {
     renderDue = true;
   }
 
@@ -2111,8 +2603,11 @@ void loop() {
     if (currentMode == 0) {
       rendered = displayRadialMoire();
     } else if (currentMode == 1) {
-      plotColorBuffer(arcada.getCanvas(), redBuffer, greenBuffer, blueBuffer, "LAMBDA");
+      displayLambdaInstructions();
       rendered = true;
+    } else if(currentMode==3){
+      displayAspDiagnostics();
+      rendered=true;
     }
 
     displayDirty = false;
@@ -2130,12 +2625,17 @@ void loop() {
   // remainder of the loop without making LAMBDA wait behind them.
   updateAudioTelemetry();
   processBleUartInput();
+  aspStage(ASP_OTHER_I2C);
   updateAmbientReading(false);
   updatePowerCellTelemetry(false);
-  updateUVSensor();
+  aspStage(ASP_IDLE);
+  aspStage(ASP_RANGE_READ);
   serviceRangeSensor();
+  aspStage(ASP_IDLE);
   processBleUartInput();
+  aspStage(ASP_UART_WRITE);
   sendFastSensorTelemetry();
+  aspStage(ASP_IDLE);
 
   // ----------------------------------------------------------------------
   // PRIORITY 5: LEGACY 1 Hz UART TELEMETRY
@@ -2146,11 +2646,18 @@ void loop() {
   if (pyportalUartStarted && millis() - lastTelemetryTime >= TELEMETRY_INTERVAL_MS) {
     lastTelemetryTime = millis();
 
+    aspStage(ASP_UART_WRITE);
     sendPyPortalTelemetry();
     sendSystemTelemetry();
     sendExternalTelemetry();
     sendHardwareInventory();
+    sendAspDiagnosticsTelemetry();
+    aspStage(ASP_IDLE);
   }
 
+  // If any I2C/UART call above wedges, this point is not reached and WDT
+  // resets the CLUE after ~15 s, retaining the last active stage.
+  aspStage(ASP_IDLE);
+  aspFeedWatchdog();
   yield();
 }
