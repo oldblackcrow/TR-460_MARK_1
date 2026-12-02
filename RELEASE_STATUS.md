@@ -1,17 +1,13 @@
-# Public release candidate
+# Version 1.0 — staged for owner review
 
-**Staged for owner review; repository visibility remains private.**
+- [x] Select MaTouch Rev140, CLUE Rev081, GPS/UV Rev003 and handheld Rev001.
+- [x] Blank the two personal HA address defaults; preserve operational firmware behavior.
+- [x] Retain GPL v3 license, neutral bitmap, documentation and required project source.
+- [x] Exclude proprietary media, logs, settings exports and binaries from release tree.
+- [x] Review listed branch commit inventories and scan historical sketch blobs for common secret patterns; document scope and gaps.
+- [x] Review representative dependency licenses and document remaining version-specific obligations.
+- [x] Document known battery, ASP and networking limitations and future roadmap.
+- [ ] Owner review of remaining audit limitations, historical branch and tags/other refs before changing visibility.
+- [ ] Owner changes repository visibility to public.
 
-- [x] Select MaTouch Rev137, CLUE Rev081, GPS/UV Rev003 and handheld Rev001.
-- [x] Exclude Rev138 and private development history.
-- [x] Remove personal Home Assistant address defaults from MaTouch public copy.
-- [x] Preserve all other selected source code and existing security behavior.
-- [x] Include the GPL license, neutral bitmap, documentation and required source.
-- [x] Exclude proprietary media, private logs and device configuration from the current tree.
-- [x] Document known networking and experimental measurement limitations.
-- [ ] Final repository/history and dependency-license review before visibility change.
-- [ ] Owner approval to make this repository public.
-
-The owner reports a successful full-system test of the installed instrument. The release copies have not been independently built/flashed; no firmware upgrade of the working instrument is requested. Exact installed build settings and all dependency versions have not been recorded. The handheld Rev001 is based on the supplied sketch with approved C6 pin and board-identification corrections.
-
-Never make the private development repository public.
+Owner reports development Rev140 installed successfully; curated source not independently built/flashed. Do not make private development repository public. No binary release or new firmware behavior is included.

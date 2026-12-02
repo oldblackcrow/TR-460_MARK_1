@@ -1,13 +1,11 @@
-# Public source preparation — current firmware snapshot
+# Public source preparation — Version 1.0
 
-This scoped review supersedes the October Rev087/Rev067 staging report; that report remains in the repository's earlier history.
+December 2, 2026. Scoped source and history review, not an exhaustive secret scan, license opinion, penetration test or build certification.
 
-The selected source revisions are MaTouch Rev137, CLUE Rev081, GPS/UV Rev003 and handheld Rev001. MaTouch has exactly two personal Home Assistant URL defaults replaced with empty strings; its other code is unchanged. The remaining three firmware files are copied verbatim from their selected development commits. The existing neutral GPL bitmap is retained. No Rev138 changes are included.
+- MaTouch Rev140 selected from verified development commit 989e909e74469f86d21582eef9d4352b51415dfd. Exactly two personal Home Assistant URL defaults blanked; no other changes to source text. Rev138 security variant not included in main. CLUE Rev081, GPS/UV Rev003 and handheld Rev001 remain unchanged from the earlier curated main snapshot.
+- Reviewed file inventories across 18 reachable commits on the two listed branches (main and security/file-transfer-pairing) before this staging commit. No raw media, personal logs, settings exports or compiled binaries in those inventories. Checked all ten distinct historical firmware sketch blobs for common private IP, literal credential/webhook and private-key patterns; no matches. Current sanitized Rev140 checked for private IP, literal webhook and common credential-token formats. This does not establish absence of every possible secret. Historical docs, tags, pull-request refs and unreachable objects were not exhaustively scanned; tags endpoint was unavailable in the connector.
+- Older Rev087/067 snapshots and the experimental security/file-transfer-pairing branch remain visible if the repository is published. They are historical and not supported version 1.0 firmware; no branch or history was deleted.
+- Current source uses separately installed dependencies. Original project software and neutral bitmap are GPL-3.0-only. Upstream checks: Adafruit GFX (BSD), ST7735/ST7789 (MIT), AnimatedGIF (Apache-2.0), CircularBuffer (LGPL-3.0), STM32duino VL53L4CX (BSD-3-Clause), Arduino-ESP32 (LGPL and component-specific terms). See DEPENDENCIES.md. Exact installed versions, transitive components and provenance of every source line are not independently verified; no binaries or third-party libraries are shipped.
+- Existing network limitations remain documented in SECURITY.md. Battery and ASP issues are in RELEASE_NOTES.md. Owner reports successful OTA installation of development Rev140; curated source has not been independently compiled/flashed. No firmware upgrade of the owner's working unit is requested.
 
-Static review of the four sketches found no obvious embedded Wi-Fi passwords or live webhook IDs. Common secret/private-address patterns were checked again after sanitization. No raw media, personal logs, legacy Pynt files or compiled binaries are included in the current release tree. A scoped review does not guarantee the absence of all secrets or establish licensing provenance of every line of code.
-
-Known limits: HTTP File Transfer landing-page token exposure, unencrypted HTTP uplink, physically armed but unsigned OTA, unauthenticated wireless sensor telemetry. These are documented in SECURITY.md rather than redesigned.
-
-External libraries must be installed separately. Earlier review identified CircularBuffer as LGPL v3 and STM32duino VL53L4CX as BSD 3-Clause; verify installed versions and applicable license obligations. Original software is GPL-3.0-only. Proprietary Star Trek media and fonts are excluded.
-
-The public staging repository has independent Git history, not the private development history. The old staged snapshots remain in its earlier commits. Review that history and all repository refs before changing visibility. No independent build, flash, penetration test or exhaustive licensing audit was performed.
+Do not publish the private development repository. Owner controls release visibility.

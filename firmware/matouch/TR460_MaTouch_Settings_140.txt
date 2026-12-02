@@ -1,3 +1,8 @@
+// Rev140: Clamp valid battery percentages to 100% for HOME and STATUS display.
+// Preserve raw MAX17048 telemetry, invalid/stale handling, and voltage readings.
+// Rev139: Based directly on Rev137, not the experimental Rev138 security branch.
+// GET GPS saves the current fresh fix as normal Location when no mission is active.
+// Active mission location remains first-fix-only; existing automatic capture retained.
 // Rev137: Receive LTR390 UV telemetry via GPS XIAO C6 ESP-NOW on the existing radio.
 // Preserve Rev136 Web File Transfer, Rev134 GPS, Rev130 splash, GIF, audio and scans.
 // Rev136: Web File Transfer multi-select deletion; preserve single-file DELETE and strict media allowlist.
@@ -117,8 +122,8 @@
 #include "delta_bitmap.h"
 
 // Bump this constant in each future release, including OTA images.
-static const char TR460_FIRMWARE_REVISION[] = "REV137";
-static const char TR460_FIRMWARE_DESIGNATION[] = "TOS 460.137";
+static const char TR460_FIRMWARE_REVISION[] = "REV140";
+static const char TR460_FIRMWARE_DESIGNATION[] = "TOS 460.140";
 
 
 
@@ -4827,11 +4832,12 @@ void updateHomePower(bool force=false){
  char text[40];const unsigned long now=millis();
  bool fresh=sysPacketMs && now-sysPacketMs<5000UL && cluePowerOnline;
  bool pct=fresh && isfinite(cluePowerPercent)&&
-          cluePowerPercent>=0.0f&&cluePowerPercent<=100.0f;
+          cluePowerPercent>=0.0f;
+ const float displayPercent=cluePowerPercent>100.0f?100.0f:cluePowerPercent;
  bool volts=fresh && isfinite(cluePowerVoltage)&&
             cluePowerVoltage>=2.0f&&cluePowerVoltage<=5.0f;
- if(pct&&volts)snprintf(text,sizeof(text),"%.0f%%  %.2fV",cluePowerPercent,cluePowerVoltage);
- else if(pct)snprintf(text,sizeof(text),"%.0f%%  --V",cluePowerPercent);
+ if(pct&&volts)snprintf(text,sizeof(text),"%.0f%%  %.2fV",displayPercent,cluePowerVoltage);
+ else if(pct)snprintf(text,sizeof(text),"%.0f%%  --V",displayPercent);
  else if(volts)snprintf(text,sizeof(text),"--%%  %.2fV",cluePowerVoltage);
  else strlcpy(text,"POWER CELL: --",sizeof(text));
  if(!force && strcmp(text,homePowerShown)==0)return;
@@ -5259,9 +5265,10 @@ void updateStatusSensors(){
  if(!sysPacketMs||now-sysPacketMs>=5000UL)strcpy(value,"--");
  else if(!cluePowerOnline)strcpy(value,"MISSING");
  else if(isfinite(cluePowerPercent)&&cluePowerPercent>=0.0f){
+  const float displayPercent=cluePowerPercent>100.0f?100.0f:cluePowerPercent;
   if(isfinite(cluePowerVoltage)&&cluePowerVoltage>=2.0f&&cluePowerVoltage<=5.0f)
-   snprintf(value,sizeof(value),"%.0f%%  %.2fV",cluePowerPercent,cluePowerVoltage);
-  else snprintf(value,sizeof(value),"%.0f%%",cluePowerPercent);
+   snprintf(value,sizeof(value),"%.0f%%  %.2fV",displayPercent,cluePowerVoltage);
+  else snprintf(value,sizeof(value),"%.0f%%",displayPercent);
  }else if(isfinite(cluePowerVoltage)&&cluePowerVoltage>=2.0f&&cluePowerVoltage<=5.0f)
   snprintf(value,sizeof(value),"%.2fV",cluePowerVoltage);
  else strcpy(value,"ONLINE");
@@ -6776,7 +6783,7 @@ void drawLocationSummary() {
  // Same EDIT/CLEAR paths and the existing HOME/FUNC/BACK navigation.
  drawButton(10,154,92,34,"EDIT",GREEN,BLACK);
  drawButton(114,154,92,34,"GET GPS",
-   missionActive&&!missionCoordinatesSaved&&tr134GpsFresh()?CYAN:DIM,BLACK);
+   (!missionActive||!missionCoordinatesSaved)?CYAN:DIM,BLACK);
  drawButton(218,154,92,34,"CLEAR",SALMON,BLACK);
  drawButton(10,205,92,28,"HOME",SALMON,BLACK);
  drawButton(114,205,92,28,"FUNC",GREEN,BLACK);
@@ -19052,10 +19059,15 @@ void handleTouch(
    beginLocationEdit();drawLocationEntry();return;
   }
   if(insideButton(x,y,114,154,92,34)){
-   if(!missionActive)strlcpy(tr134GpsUiMessage,"NO ACTIVE MISSION",sizeof(tr134GpsUiMessage));
-   else if(missionCoordinatesSaved)strlcpy(tr134GpsUiMessage,"MISSION LOCATION SAVED",sizeof(tr134GpsUiMessage));
-   else if(!tr134GpsFresh())strlcpy(tr134GpsUiMessage,"NO FRESH GPS FIX",sizeof(tr134GpsUiMessage));
-   else if(tr134MissionCapture(tr134GpsLat,tr134GpsLon,"gps"))
+   if(missionActive&&missionCoordinatesSaved)
+    strlcpy(tr134GpsUiMessage,"MISSION LOCATION SAVED",sizeof(tr134GpsUiMessage));
+   else if(!tr134GpsFresh())
+    strlcpy(tr134GpsUiMessage,"NO FRESH GPS FIX",sizeof(tr134GpsUiMessage));
+   else if(!missionActive){
+    if(saveLocation(tr134GpsLat,tr134GpsLon))
+     strlcpy(tr134GpsUiMessage,"GPS LOCATION SAVED",sizeof(tr134GpsUiMessage));
+    else strlcpy(tr134GpsUiMessage,"GPS LOCATION SAVE FAILED",sizeof(tr134GpsUiMessage));
+   }else if(tr134MissionCapture(tr134GpsLat,tr134GpsLon,"gps"))
     strlcpy(tr134GpsUiMessage,"MISSION GPS CAPTURED",sizeof(tr134GpsUiMessage));
    else strlcpy(tr134GpsUiMessage,"MISSION GPS SAVE FAILED",sizeof(tr134GpsUiMessage));
    drawLocationSummary();return;
