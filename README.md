@@ -1,34 +1,37 @@
 # TR-460 Science Tricorder — Type 1
 
-**Version 1.0 — initial experimental source release (staged December 2, 2026).**
+**Version 1.0 — experimental source release (staged December 8, 2026).**
 
-Experimental open-source handheld scientific instrument inspired by Star Trek. This curated source release preserves the working TR-460 firmware and its instrument, archive, mission and media functions without distributing proprietary media, private settings or the development repository's history.
+An independent, fan-inspired handheld scientific instrument. This curated source repository contains the instrument firmware, without the private development history, device data or proprietary media.
 
 ## Firmware
 
-| Subsystem | Release source |
+| Subsystem | Current release source |
 |---|---|
-| Primary science processor (MaTouch Lite ESP32-S3) | [Rev140](firmware/matouch/TR460_MaTouch_Settings_140.txt) |
-| Auxiliary sensor package (Adafruit CLUE) | [Rev081](firmware/clue/TR460_CLUE_ASP_081.ino) |
-| GPS/OLED/UV (XIAO ESP32-C6) | [Rev003](firmware/xiao_esp32c6/TR460_GPS_ESPNOW_Live_003/TR460_GPS_ESPNOW_Live_003.ino) |
+| Primary science processor (MaTouch Lite ESP32-S3) | [Rev150](firmware/matouch/TR460_MaTouch_Settings_150.txt) |
+| Auxiliary sensor package (Adafruit CLUE) | [Rev085](firmware/clue/TR460_CLUE_ASP_085.ino) |
+| GPS/OLED/UV (XIAO ESP32-C6) | [Rev005](firmware/xiao_esp32c6/TR460_GPS_ESPNOW_Live_005/TR460_GPS_ESPNOW_Live_005.ino) and [partition table](firmware/xiao_esp32c6/TR460_GPS_ESPNOW_Live_005/partitions.csv) |
 | Handheld SGP30 gas scanner (XIAO ESP32-C6) | [Rev001](firmware/handheld/TR460_Handheld_Gas_C6_001/TR460_Handheld_Gas_C6_001.ino) |
 
-Features include radiation counting, environmental measurements, orientation, magnetic and optical sensing, UV, thermal imaging and distance measurement, acoustic scans, GPS mission logging, Captain's Logs, internal FFat and USB archives, File Transfer, OTA and optional Home Assistant Subspace Uplink.
+Functions: radiation counting, environmental measurements, orientation, magnetic and optical sensing, UV, thermal imaging and distance, acoustic scans, GPS mission logging, Captain's Logs, internal FFat and USB archives, file transfer, firmware OTA, and optional Home Assistant uplink. The latest MaTouch includes persistent operator identity, thermal flat-field correction, 1x/2x/4x mirrored thermal view, and revised compass graphics.
 
-The MaTouch public copy differs from Rev140 only in its two blanked personal Home Assistant address defaults. CLUE, GPS and handheld source snapshots are copied unchanged. Rev138 is not included. Rev139 enables GET GPS outside an active mission; Rev140 caps displayed battery charge at 100%. No new authentication, sensor or interface redesign is introduced.
+The MaTouch public source differs from development Rev150 only by blanking two personal Home Assistant URL defaults. The public neutral bitmap is retained; original proprietary media is not distributed. CLUE and GPS sources and the GPS partition table match the development blobs; handheld Rev001 is the existing curated copy. Older source files and the historical experimental pairing branch are not supported release builds.
 
-## Installation
+## Build and setup
 
-See the [MaTouch build guide](firmware/matouch/BUILD.md), [CLUE guide](firmware/clue/README.md), and [XIAO subsystem notes](firmware/xiao_esp32c6/README.md). See [media setup](MEDIA.md) for optional user-supplied files. The separate [Home Assistant companion](https://github.com/oldblackcrow/tricorder_data_analysis-Home-Assistant) requires its own configuration and release review.
+- [MaTouch build guide](firmware/matouch/BUILD.md)
+- [CLUE build guide](firmware/clue/README.md)
+- [XIAO GPS/UV and handheld gas setup](firmware/xiao_esp32c6/README.md)
+- [Hardware and wiring overview](HARDWARE.md)
+- [Dependencies](DEPENDENCIES.md), [optional media](MEDIA.md), [network safety](SECURITY.md)
+- [Release notes and test status](RELEASE_NOTES.md), [audit scope](AUDIT_REPORT.md)
 
-The owner reports successful full-system operation on the installed instrument. The curated source package has not been independently compiled or flashed; the exact installed handheld sketch equivalence has not been independently verified.
+Home Assistant is optional; use your own receiver and private LAN configuration. The separate companion project is not bundled or independently cleared for public release. Do not publish device credentials, private logs or settings.
 
-## Known limitations and roadmap
+The owner reports successful operation of the development instrument, including the latest UI features and mission upload. The curated package has not been independently compiled or flashed. GPS-assisted CLUE RTC recovery, remaining sensor calibrations, battery accuracy and extended field testing are pending. Do not use this experimental device for medical, radiation-protection or other safety-critical decisions.
 
-Battery state-of-charge estimates may fluctuate; intermittent ASP link loss has been observed and its cause is not established. GPS and Wi-Fi coexistence is limited by the existing radio design. Future work includes GPS-derived RTC recovery, headless GPS/UV, double-sided NFC data discs and an optional replacement sensor processor. These are not part of version 1.0. See [release notes](RELEASE_NOTES.md) and [audit](AUDIT_REPORT.md).
+## License
 
-## Security and licensing
+Original project software and the neutral graphic are GPL-3.0-only; see [LICENSE](LICENSE). Third-party libraries remain under their respective licenses. No proprietary Star Trek images, sounds, animations or fonts are supplied. This independent project is not affiliated with or endorsed by Star Trek rights holders.
 
-Read [SECURITY.md](SECURITY.md) before enabling network features. The software is experimental, not a hardened network service or certified scientific/safety product. Do not use it for medical, radiation-protection or other safety-critical decisions.
-
-Original project software and the neutral display graphic are distributed under GNU GPL v3 only; see [LICENSE](LICENSE). External libraries retain their own licenses. No proprietary Star Trek images, animations, sound files, fonts, recordings, logs or device credentials are bundled. The independent fan project is not affiliated with or endorsed by the owners of Star Trek.
+The private development repository remains private. Publish only this curated repository after reviewing the audit and security notes.
