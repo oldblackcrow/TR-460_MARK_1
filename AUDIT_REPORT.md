@@ -9,3 +9,14 @@ December 2, 2026. Scoped source and history review, not an exhaustive secret sca
 - Existing network limitations remain documented in SECURITY.md. Battery and ASP issues are in RELEASE_NOTES.md. Owner reports successful OTA installation of development Rev140; curated source has not been independently compiled/flashed. No firmware upgrade of the owner's working unit is requested.
 
 Do not publish the private development repository. Owner controls release visibility.
+
+
+## December 8, 2026 — Rev150 release refresh
+
+- Selected MaTouch Rev150 (development blob 6be9ed8cd916bf5a34c777cc88588cf05128f858), CLUE Rev085 (04d02b5fc7c0f7781cd1fec29082d4d9074bc01a), GPS/UV Rev005 (e06e66d39667f4bca785356288228aafeade23bd) and its partition table (374c22a24a44efb46ff734412b912e145cb95492). The public MaTouch blob ae556327cd8671d804a2d00c6ea4ef14cb41833b differs only in two blanked personal HA server URL defaults. All four staged files were fetched back and matched the intended source exactly. Handheld Rev001 remains the existing curated blob 00f46c2654882ed24bc1b032308199ed8be16fca; neutral header remains 7beb719c03fbabed32b971f0921529b6f848c2c0.
+- Reviewed the selected sketches for common hardcoded private IP, credential, webhook, URL, private-key and personal-name/location patterns. Two personal HA URL occurrences found and removed; no other obvious literal credentials found by those checks. Runtime keys, stored settings and device files are not copied. This is a scoped pattern review, not an exhaustive secret scan.
+- Previous historical branch and PR review is recorded above. The separate experimental security/file-transfer-pairing branch remains historical, not part of the current build. Historical source snapshots remain in repository history. No history rewritten; no exhaustive new all-ref or unreachable-object review performed. Review author metadata, historical refs and PR before publication.
+- No new compilation or flashing was performed on the public source. Owner reports successful operation of development Rev150 and latest feature tests; remaining science and field validation is described in RELEASE_NOTES.md.
+- The full wiring/CAD drawings, personal Home Assistant configuration, proprietary media and private development history are not supplied. The current source-only release is under the existing GPLv3 license; dependency-version and artwork provenance limitations above remain.
+
+Publish TR-460-PUBLIC only, after owner review. Never publish the private development repository.
